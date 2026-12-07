@@ -154,6 +154,7 @@ export function PhoneSimulator({
   const [expandedCategory, setExpandedCategory] = useState<AppCategory | null>('Comunicación');
   const [launchedToast, setLaunchedToast] = useState<LauncherApp | null>(null);
   const [lockNoticeToast, setLockNoticeToast] = useState<string | null>(null);
+  const [showAllLockNotifs, setShowAllLockNotifs] = useState(false);
   const [phoneSubView, setPhoneSubView] = useState<'home' | 'settings' | 'edit-pinned' | 'edit-dock' | 'swap-dock' | 'pick-weather-app'>('home');
   const [dockSlotToSwap, setDockSlotToSwap] = useState<number | null>(null);
   const [notifications, setNotifications] = useState<SimNotification[]>(INITIAL_NOTIFICATIONS);
@@ -588,13 +589,13 @@ export function PhoneSimulator({
 
           {isLocked ? (
             /* Interactive Minimalist Lock Screen */
-            <div className="relative z-10 flex-1 flex flex-col justify-between px-7 pt-10 pb-6">
+            <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-3 px-6 pt-5 pb-5">
               <div
-                className={
+                className={`shrink-0 ${
                   config.lockClockStyle === 'compact'
-                    ? 'text-left space-y-2'
-                    : 'text-center space-y-2'
-                }
+                    ? 'text-left space-y-1.5'
+                    : 'text-center space-y-1.5'
+                }`}
               >
                 <div className={`inline-flex items-center gap-1.5 text-[11px] ${themeClasses.muted}`}>
                   <Lock className="w-3 h-3" />
@@ -620,7 +621,7 @@ export function PhoneSimulator({
 
                 {config.showWeather && (
                   <div
-                    className={`pt-1 inline-flex items-center gap-1.5 text-xs ${themeClasses.muted}`}
+                    className={`pt-0.5 inline-flex items-center gap-1.5 text-xs ${themeClasses.muted}`}
                   >
                     <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
                     <span>{formatWeatherText()}</span>
@@ -629,7 +630,7 @@ export function PhoneSimulator({
 
                 {config.lockMessage.trim() && (
                   <p
-                    className={`pt-4 text-xs leading-relaxed ${
+                    className={`pt-2 text-xs leading-relaxed ${
                       config.lockClockStyle === 'compact' ? 'max-w-[240px]' : 'mx-auto max-w-[230px]'
                     } ${themeClasses.muted}`}
                   >
@@ -639,34 +640,84 @@ export function PhoneSimulator({
               </div>
 
               {config.lockShowNotifications && (
-                <div
-                  className={`mx-auto w-full rounded-xl border px-3.5 py-2.5 space-y-1.5 ${themeClasses.surface}`}
-                >
-                  <div className="flex items-center justify-between text-[11px] font-medium">
-                    <span>Notificaciones</span>
-                    <span className={themeClasses.muted}>{notifications.length}</span>
-                  </div>
+                <div className="flex-1 min-h-0 flex flex-col justify-center">
                   {notifications.length === 0 ? (
-                    <div className={`text-[11px] ${themeClasses.muted}`}>
+                    <div className={`text-center text-[13px] py-4 ${themeClasses.muted}`}>
                       Sin notificaciones pendientes
                     </div>
                   ) : (
-                    <div className="space-y-1 text-left">
-                      {notifications.slice(0, 3).map((n) => (
-                        <div key={`lock-${n.id}`} className="text-[11px] truncate">
-                          <span className="font-medium">{n.appName}: </span>
-                          <span className={themeClasses.muted}>
-                            {n.title} — {n.text}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="max-h-full overflow-y-auto kanso-scroll space-y-2.5 pr-0.5">
+                      <div className={`flex items-center justify-between px-1 text-[11px] ${themeClasses.muted}`}>
+                        <span>Notificaciones · {notifications.length}</span>
+                        {notifications.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLockNotifs((v) => !v)}
+                            className="font-medium hover:opacity-80"
+                          >
+                            {showAllLockNotifs ? 'Ver menos' : 'Ver todas'}
+                          </button>
+                        )}
+                      </div>
+                      {(showAllLockNotifs ? notifications : notifications.slice(0, 2)).map((n) => {
+                        const isFeatured = notifications.length === 1;
+                        return (
+                          <button
+                            key={`lock-${n.id}`}
+                            type="button"
+                            onClick={() => setLockNoticeToast(`Desbloqueá para abrir ${n.appName}`)}
+                            className={`w-full text-left rounded-2xl border px-4 py-3 space-y-1.5 transition-opacity hover:opacity-90 ${themeClasses.surface}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-semibold shrink-0 border ${themeClasses.subtleBorder}`}
+                                >
+                                  {n.appName.slice(0, 1).toUpperCase()}
+                                </span>
+                                <span className={`text-[12px] font-medium truncate ${themeClasses.muted}`}>
+                                  {n.appName}
+                                </span>
+                              </div>
+                              <span className={`text-[11px] tabular-nums shrink-0 ${themeClasses.muted}`}>
+                                {n.time}
+                              </span>
+                            </div>
+                            <div
+                              className={`font-semibold leading-snug truncate ${
+                                isFeatured ? 'text-[16px]' : 'text-[15px]'
+                              }`}
+                            >
+                              {n.title}
+                            </div>
+                            <div
+                              className={`leading-snug line-clamp-2 ${
+                                isFeatured ? 'text-[14px]' : 'text-[13px]'
+                              } ${themeClasses.muted}`}
+                            >
+                              {n.text}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {!showAllLockNotifs && notifications.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllLockNotifs(true)}
+                          className={`w-full text-center text-[12px] font-medium py-1.5 rounded-xl border ${themeClasses.surface} ${themeClasses.muted}`}
+                        >
+                          {notifications.length - 2 === 1
+                            ? '+ 1 notificación más'
+                            : `+ ${notifications.length - 2} notificaciones más`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
               )}
 
               {lockNoticeToast && (
-                <div className="mx-auto text-center">
+                <div className="shrink-0 mx-auto text-center">
                   <span
                     className={`inline-block px-3 py-1.5 rounded-lg border text-[11px] ${themeClasses.toast}`}
                   >

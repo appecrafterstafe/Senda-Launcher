@@ -2417,13 +2417,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -2478,6 +2484,7 @@ fun LockScreen(
     val timeFormat = remember { SimpleDateFormat("${config.clock24h ? 'HH:mm' : 'hh:mm a'}", Locale.getDefault()) }
     val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale("es")) }
     val now = remember { Date() }
+    var showAllNotifications by remember { mutableStateOf(false) }
 
     LaunchedEffect(fingerprintEnabled) {
         if (fingerprintEnabled) {
@@ -2490,12 +2497,12 @@ fun LockScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 32.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = if (clockStyle == "compact") Alignment.Start else Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.padding(top = 24.dp),
+                modifier = Modifier.padding(top = 14.dp),
                 horizontalAlignment = if (clockStyle == "compact") Alignment.Start else Alignment.CenterHorizontally
             ) {
                 Text(
@@ -2506,7 +2513,7 @@ fun LockScreen(
                     fontFamily = clockFont,
                     fontWeight = if (clockStyle == "compact") FontWeight.SemiBold else FontWeight.Light
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = dateFormat.format(now).replaceFirstChar { it.uppercase() },
                     color = mutedColor,
@@ -2520,7 +2527,7 @@ fun LockScreen(
                         weather.tempCelsius
                     }
                     val unit = if (weatherFahrenheit) "°F" else "°C"
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2540,11 +2547,11 @@ fun LockScreen(
                 }
                 ${
                   safeLockMessage.trim().length > 0
-                    ? `Spacer(modifier = Modifier.height(14.dp))
+                    ? `Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "${safeLockMessage}",
                     color = mutedColor,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontFamily = fontFamily,
                     textAlign = if (clockStyle == "compact") TextAlign.Start else TextAlign.Center
                 )`
@@ -2554,52 +2561,191 @@ fun LockScreen(
 
             ${
               config.lockShowNotifications
-                ? `Column(
+                ? `Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .background(surfaceColor, RoundedCornerShape(14.dp))
-                    .border(1.dp, mutedColor.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center
             ) {
                 if (!notificationPermissionGranted) {
-                    Text(
-                        text = "Toca para activar avisos en bloqueo",
-                        color = mutedColor,
-                        fontSize = 12.sp,
-                        fontFamily = fontFamily,
-                        modifier = Modifier.clickable(onClick = onRequestNotificationAccess)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(surfaceColor)
+                            .border(1.dp, mutedColor.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                            .clickable(onClick = onRequestNotificationAccess)
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Notificaciones en bloqueo",
+                            color = fgColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = fontFamily
+                        )
+                        Text(
+                            text = "Tocá para activar el acceso a notificaciones",
+                            color = mutedColor,
+                            fontSize = 13.sp,
+                            fontFamily = fontFamily
+                        )
+                    }
                 } else if (notifications.isEmpty()) {
                     Text(
                         text = "Sin notificaciones pendientes",
                         color = mutedColor,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontFamily = fontFamily,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        textAlign = TextAlign.Center
                     )
                 } else {
-                    Text(
-                        text = "Notificaciones (\${notifications.size})",
-                        color = mutedColor,
-                        fontSize = 11.sp,
-                        fontFamily = fontFamily
-                    )
-                    notifications.take(3).forEach { notif ->
-                        Text(
-                            text = "\${notif.appLabel}: \${notif.title}\${if (notif.text.isNotEmpty()) " — \${notif.text}" else ""}",
-                            color = fgColor,
-                            fontSize = 12.sp,
-                            fontFamily = fontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { onOpenNotification(notif) }
-                        )
+                    val visibleList = if (showAllNotifications) notifications else notifications.take(2)
+                    val remaining = (notifications.size - visibleList.size).coerceAtLeast(0)
+                    val isFeatured = notifications.size == 1
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Notificaciones · \${notifications.size}",
+                                color = mutedColor,
+                                fontSize = 12.sp,
+                                fontFamily = fontFamily
+                            )
+                            if (notifications.size > 2) {
+                                Text(
+                                    text = if (showAllNotifications) "Ver menos" else "Ver todas",
+                                    color = fgColor.copy(alpha = 0.85f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = fontFamily,
+                                    modifier = Modifier
+                                        .clickable { showAllNotifications = !showAllNotifications }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        visibleList.forEach { notif ->
+                            val timeLabel = remember(notif.postTime) {
+                                timeFormat.format(Date(notif.postTime))
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(surfaceColor)
+                                    .border(1.dp, mutedColor.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                                    .clickable { onOpenNotification(notif) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(fgColor.copy(alpha = 0.1f))
+                                                .border(1.dp, mutedColor.copy(alpha = 0.22f), RoundedCornerShape(6.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = notif.appLabel.take(1).uppercase(),
+                                                color = fgColor,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = fontFamily
+                                            )
+                                        }
+                                        Text(
+                                            text = notif.appLabel,
+                                            color = mutedColor,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFamily = fontFamily,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = timeLabel,
+                                        color = mutedColor.copy(alpha = 0.85f),
+                                        fontSize = 12.sp,
+                                        fontFamily = fontFamily,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+
+                                Text(
+                                    text = notif.title,
+                                    color = fgColor,
+                                    fontSize = if (isFeatured) 17.sp else 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = fontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                if (notif.text.isNotEmpty()) {
+                                    Text(
+                                        text = notif.text,
+                                        color = fgColor.copy(alpha = 0.82f),
+                                        fontSize = if (isFeatured) 15.sp else 14.sp,
+                                        lineHeight = if (isFeatured) 21.sp else 20.sp,
+                                        fontFamily = fontFamily,
+                                        maxLines = if (isFeatured) 3 else 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!showAllNotifications && remaining > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(surfaceColor)
+                                    .border(1.dp, mutedColor.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                                    .clickable { showAllNotifications = true }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (remaining == 1) "+ 1 notificación más" else "+ \$remaining notificaciones más",
+                                    color = mutedColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = fontFamily
+                                )
+                            }
+                        }
                     }
                 }
             }`
-                : ''
+                : `Spacer(modifier = Modifier.weight(1f))`
             }
 
             Column(
