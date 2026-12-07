@@ -463,6 +463,7 @@ const SEED_APPS: SeedAppDef[] = [
   { name: 'Firefox', packageName: 'org.mozilla.firefox', iconKey: 'compass', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 33 },
   { name: 'Bitwarden', packageName: 'com.x8bit.bitwarden', iconKey: 'key', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 16 },
   { name: 'Calculadora', packageName: 'com.google.android.calculator', iconKey: 'calculator', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 9 },
+  { name: 'Tiempo & Radar', packageName: 'de.wetteronline.wetterapp', iconKey: 'wind', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 18 },
 
   { name: 'Ajustes', packageName: 'com.android.settings', iconKey: 'settings', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 14 },
   { name: 'Reloj', packageName: 'com.google.android.deskclock', iconKey: 'clock', androidFlag: 'CATEGORY_UNDEFINED', launchCount: 11 },
@@ -470,9 +471,17 @@ const SEED_APPS: SeedAppDef[] = [
   { name: 'Ajedrez', packageName: 'com.chess', iconKey: 'gamepad', androidFlag: 'CATEGORY_GAME', launchCount: 5 },
 ];
 
+const INITIAL_RECENTS = new Map<string, number>([
+  ['com.google.android.gm', 3000],
+  ['com.mercadopago.wallet', 2000],
+  ['com.google.android.apps.maps', 1000],
+]);
+
 export function createInitialApps(): LauncherApp[] {
+  const baseTime = Date.now() - 10000;
   return SEED_APPS.map((item, idx) => {
     const result = classifyApp(item.name, item.packageName, item.androidFlag);
+    const recentOffset = INITIAL_RECENTS.get(item.packageName);
     return {
       id: `app-${idx}-${item.packageName}`,
       name: item.name,
@@ -485,6 +494,7 @@ export function createInitialApps(): LauncherApp[] {
       pinned: Boolean(item.pinned),
       hidden: false,
       launchCount: item.launchCount ?? 1,
+      lastLaunchedAt: recentOffset ? baseTime + recentOffset : undefined,
     };
   });
 }

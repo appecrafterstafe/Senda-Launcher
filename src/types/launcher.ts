@@ -26,6 +26,12 @@ export type LauncherTheme = 'amoled' | 'paper' | 'slate' | 'ereader';
 
 export type DisplayMode = 'text-only' | 'monochrome-icon' | 'compact-grid';
 
+export type FontScaleOption = 'small' | 'medium' | 'large' | 'xlarge';
+
+export type IconStyleOption = 'adapted' | 'text-only' | 'original';
+
+export type WeatherSourceOption = 'auto' | 'ecmwf' | 'icon' | 'gfs' | 'metno';
+
 export type LockClockStyle = 'minimal' | 'editorial' | 'compact';
 
 export interface LauncherApp {
@@ -55,12 +61,23 @@ export interface LauncherConfig {
   launcherName: string;
   theme: LauncherTheme;
   displayMode: DisplayMode;
+  fontScale: FontScaleOption;
+  iconStyle: IconStyleOption;
+  dockCount: 0 | 3 | 4 | 5;
+  dockPackageNames: string[];
+  showRecents: boolean;
+  showNotificationsPanel: boolean;
   showCategoryCounts: boolean;
   focusMode: boolean;
   autoSortByUsage: boolean;
   thumbSearchEnabled: boolean;
   showGreeting: boolean;
   clock24h: boolean;
+  showWeather: boolean;
+  weatherCity: string;
+  weatherUnit: 'C' | 'F';
+  weatherSource: WeatherSourceOption;
+  weatherAppPackage: string;
   readingWarmth: number;
   lockScreenEnabled: boolean;
   lockClockStyle: LockClockStyle;

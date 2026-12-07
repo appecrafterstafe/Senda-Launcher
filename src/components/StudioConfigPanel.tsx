@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Lock, Plus, RotateCcw, Unlock } from 'lucide-react';
 import type {
   DisplayMode,
+  FontScaleOption,
+  IconStyleOption,
   LauncherConfig,
   LauncherTheme,
   LockClockStyle,
@@ -40,8 +42,8 @@ export function StudioConfigPanel({
   };
 
   const themes: { id: LauncherTheme; label: string }[] = [
-    { id: 'amoled', label: 'AMOLED' },
-    { id: 'paper', label: 'Papel' },
+    { id: 'amoled', label: 'Oscuro' },
+    { id: 'paper', label: 'Claro' },
     { id: 'slate', label: 'Pizarra' },
     { id: 'ereader', label: 'E-Reader' },
   ];
@@ -50,6 +52,26 @@ export function StudioConfigPanel({
     { id: 'text-only', label: 'Solo texto' },
     { id: 'monochrome-icon', label: 'Icono + texto' },
     { id: 'compact-grid', label: 'Cuadrícula' },
+  ];
+
+  const fontScales: { id: FontScaleOption; label: string }[] = [
+    { id: 'small', label: 'Pequeña' },
+    { id: 'medium', label: 'Normal' },
+    { id: 'large', label: 'Grande' },
+    { id: 'xlarge', label: 'Extra' },
+  ];
+
+  const iconStyles: { id: IconStyleOption; label: string }[] = [
+    { id: 'adapted', label: 'Adaptados' },
+    { id: 'text-only', label: 'Solo texto' },
+    { id: 'original', label: 'Originales' },
+  ];
+
+  const dockOptions: { count: 0 | 3 | 4 | 5; label: string }[] = [
+    { count: 0, label: 'Sin dock' },
+    { count: 3, label: '3 apps' },
+    { count: 4, label: '4 apps' },
+    { count: 5, label: '5 apps' },
   ];
 
   const lockStyles: { id: LockClockStyle; label: string }[] = [
@@ -132,27 +154,98 @@ export function StudioConfigPanel({
         )}
       </section>
 
-      {/* Display style */}
-      <section className="space-y-3 border-t border-zinc-200 pt-5">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold text-zinc-900">Densidad visual</h2>
-          <span className="text-xs text-zinc-500">Diseño ligero</span>
+      {/* Display style & typography */}
+      <section className="space-y-4 border-t border-zinc-200 pt-5">
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-900">Tamaño de letra</h2>
+            <span className="text-xs text-zinc-500">Legibilidad</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+            {fontScales.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => update('fontScale', f.id)}
+                className={`py-2 px-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  config.fontScale === f.id
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-1 p-1 bg-zinc-200/70 rounded-lg">
-          {displayModes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => update('displayMode', m.id)}
-              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                config.displayMode === m.id
-                  ? 'bg-white text-zinc-900 shadow-sm'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
+
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-900">Estilo de iconos</h2>
+            <span className="text-xs text-zinc-500">Monocromo adaptativo</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+            {iconStyles.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => update('iconStyle', s.id)}
+                className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  config.iconStyle === s.id
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-900">Dock inferior</h2>
+            <span className="text-xs text-zinc-500">Apps rápidas abajo</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+            {dockOptions.map((d) => (
+              <button
+                key={d.count}
+                type="button"
+                onClick={() => update('dockCount', d.count)}
+                className={`py-2 px-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  config.dockCount === d.count
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-900">Disposición</h2>
+            <span className="text-xs text-zinc-500">Lista o cuadrícula</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+            {displayModes.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => update('displayMode', m.id)}
+                className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  config.displayMode === m.id
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -251,6 +344,12 @@ export function StudioConfigPanel({
         <h2 className="text-sm font-semibold text-zinc-900 mb-2">Comportamiento</h2>
 
         <ToggleRow
+          label="Mostrar 3 recientes"
+          hint="Junto a Fijadas para volver rápido"
+          checked={config.showRecents}
+          onChange={(v) => update('showRecents', v)}
+        />
+        <ToggleRow
           label="Modo enfoque"
           hint="Oculta automáticamente Social y Juegos"
           checked={config.focusMode}
@@ -280,6 +379,67 @@ export function StudioConfigPanel({
           checked={config.clock24h}
           onChange={(v) => update('clock24h', v)}
         />
+        <ToggleRow
+          label="Sector de notificaciones"
+          hint="Muestra avisos discretos en la pantalla principal"
+          checked={config.showNotificationsPanel}
+          onChange={(v) => update('showNotificationsPanel', v)}
+        />
+        <ToggleRow
+          label="Clima en pantalla"
+          hint="Temperatura y estado discreto junto al reloj"
+          checked={config.showWeather}
+          onChange={(v) => update('showWeather', v)}
+        />
+        {config.showWeather && (
+          <div className="pt-1 pb-2 space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={config.weatherCity}
+                onChange={(e) => update('weatherCity', e.target.value)}
+                placeholder="Ciudad (vacío = GPS en teléfono)"
+                aria-label="Ciudad para el clima"
+                className="flex-1 px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg outline-none focus:border-zinc-900 transition-colors"
+              />
+              <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-zinc-200/70 rounded-lg shrink-0">
+                {(['C', 'F'] as const).map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    onClick={() => update('weatherUnit', unit)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      config.weatherUnit === unit
+                        ? 'bg-white text-zinc-900 shadow-sm'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    °{unit}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <label htmlFor="weather-source-select" className="text-xs text-zinc-500 shrink-0">
+                Fuente:
+              </label>
+              <select
+                id="weather-source-select"
+                value={config.weatherSource}
+                onChange={(e) =>
+                  update('weatherSource', e.target.value as LauncherConfig['weatherSource'])
+                }
+                className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg outline-none focus:border-zinc-900"
+              >
+                <option value="auto">Automático (o Tiempo & Radar)</option>
+                <option value="icon">DWD ICON (WetterOnline)</option>
+                <option value="ecmwf">ECMWF (Global)</option>
+                <option value="gfs">NOAA GFS</option>
+                <option value="metno">MET Norway</option>
+              </select>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Quick classify test */}

@@ -1,5 +1,7 @@
 package com.senda.launcher.model
 
+import android.app.PendingIntent
+
 enum class AppCategory(val labelEs: String) {
     COMUNICACION("Comunicación"),
     PRODUCTIVIDAD("Productividad"),
@@ -14,6 +16,34 @@ enum class AppCategory(val labelEs: String) {
     SISTEMA("Sistema")
 }
 
+enum class LauncherThemeMode(val labelEs: String) {
+    AMOLED("Oscuro"),
+    CLARO("Claro"),
+    PIZARRA("Pizarra"),
+    EREADER("E-Reader")
+}
+
+enum class FontScaleMode(val labelEs: String, val itemSp: Int, val categorySp: Int) {
+    CHICA("Chica", 14, 15),
+    NORMAL("Normal", 16, 17),
+    GRANDE("Grande", 18, 20),
+    EXTRA("Extra", 21, 22)
+}
+
+enum class IconStyleMode(val labelEs: String) {
+    ADAPTADO("Adaptados"),
+    SOLO_TEXTO("Solo texto"),
+    ORIGINAL("Originales")
+}
+
+enum class WeatherSourceMode(val labelEs: String, val apiModel: String?) {
+    AUTO("Automático", null),
+    DWD_ICON("DWD ICON", "icon_seamless"),
+    ECMWF("ECMWF", "ecmwf_ifs025"),
+    NOAA_GFS("NOAA GFS", "gfs_seamless"),
+    MET_NO("MET Norway", "metno_seamless")
+}
+
 data class InstalledApp(
     val label: String,
     val packageName: String,
@@ -21,4 +51,38 @@ data class InstalledApp(
     val matchReason: String,
     val isPinned: Boolean = false,
     val isHidden: Boolean = false
+)
+
+data class WeatherInfo(
+    val tempCelsius: Int,
+    val condition: String,
+    val city: String,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class AppNotificationItem(
+    val key: String,
+    val packageName: String,
+    val appLabel: String,
+    val title: String,
+    val text: String,
+    val postTime: Long,
+    val contentIntent: PendingIntent?
+)
+
+data class LauncherSettings(
+    val theme: LauncherThemeMode = LauncherThemeMode.AMOLED,
+    val fontScale: FontScaleMode = FontScaleMode.GRANDE,
+    val iconStyle: IconStyleMode = IconStyleMode.ADAPTADO,
+    val dockCount: Int = 4,
+    val dockPackages: List<String> = emptyList(),
+    val showRecents: Boolean = true,
+    val showNotificationsPanel: Boolean = true,
+    val focusMode: Boolean = false,
+    val lockScreenEnabled: Boolean = true,
+    val showWeather: Boolean = true,
+    val weatherCity: String = "",
+    val weatherFahrenheit: Boolean = false,
+    val weatherSource: WeatherSourceMode = WeatherSourceMode.AUTO,
+    val weatherAppPackage: String = "de.wetteronline.wetterapp"
 )

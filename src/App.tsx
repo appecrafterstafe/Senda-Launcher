@@ -24,12 +24,28 @@ const DEFAULT_CONFIG: LauncherConfig = {
   launcherName: 'Senda Launcher',
   theme: 'amoled',
   displayMode: 'monochrome-icon',
+  fontScale: 'large',
+  iconStyle: 'adapted',
+  dockCount: 4,
+  dockPackageNames: [
+    'com.google.android.dialer',
+    'com.whatsapp',
+    'com.spotify.music',
+    'com.android.camera2',
+  ],
+  showRecents: true,
+  showNotificationsPanel: true,
   showCategoryCounts: true,
   focusMode: false,
   autoSortByUsage: true,
   thumbSearchEnabled: true,
   showGreeting: false,
   clock24h: true,
+  showWeather: true,
+  weatherCity: 'Buenos Aires',
+  weatherUnit: 'C',
+  weatherSource: 'auto',
+  weatherAppPackage: 'de.wetteronline.wetterapp',
   readingWarmth: 45,
   lockScreenEnabled: true,
   lockClockStyle: 'minimal',
@@ -337,6 +353,8 @@ export default function App() {
                 isLocked={isLocked}
                 onToggleLock={handleToggleLock}
                 onQuickToggleEReader={handleQuickToggleEReader}
+                onChangeConfig={handleChangeConfig}
+                onTogglePin={handleTogglePin}
                 onLaunchApp={handleLaunchApp}
                 onSelectAppForEdit={(app) => setEditingAppId(app.id)}
               />
