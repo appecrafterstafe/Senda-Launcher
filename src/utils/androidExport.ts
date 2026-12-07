@@ -84,9 +84,9 @@ export function generateAndroidProjectFiles(
 `;
 
   const gradleFile = `plugins {
-    id("com.android.application") version "8.5.2"
-    id("org.jetbrains.kotlin.android") version "2.0.20"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.20"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -755,7 +755,7 @@ class MainActivity : ComponentActivity() {
 `;
 
   const rootBuildGradle = `plugins {
-    id("com.android.application") version "8.5.2" apply false
+    id("com.android.application") version "8.7.2" apply false
     id("org.jetbrains.kotlin.android") version "2.0.20" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.20" apply false
 }
