@@ -2,6 +2,7 @@ package com.senda.launcher.service
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -62,22 +63,44 @@ object NotificationStore {
     }
 
     fun refreshFromListener() {
-        serviceRef?.get()?.refreshActive()
+        try {
+            serviceRef?.get()?.refreshActive()
+        } catch (_: Exception) {
+        }
     }
 
     fun isPermissionGranted(context: Context): Boolean {
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ) ?: return false
-        val prefix = "${context.packageName}/"
-        return flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+        return try {
+            val flat = Settings.Secure.getString(
+                context.contentResolver,
+                "enabled_notification_listeners"
+            ) ?: return false
+            val prefix = "${context.packageName}/"
+            flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun openPermissionSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppDetailsSettings(context)
         }
-        context.startActivity(intent)
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
     }
 }

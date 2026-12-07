@@ -38,6 +38,7 @@ fun SettingsScreen(
     onSwapDockSlot: (Int, String) -> Unit,
     onRequestWeatherGps: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onOpenRestrictedSettings: () -> Unit,
     onTestLock: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -322,6 +323,16 @@ fun SettingsScreen(
                     fontFamily = fontFamily,
                     onClick = onRequestNotificationAccess
                 )
+                if (!notificationPermissionGranted) {
+                    SettingsActionRow(
+                        title = "Si Android bloquea el permiso (ajustes restringidos)",
+                        value = "Info app ⋮",
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = onOpenRestrictedSettings
+                    )
+                }
 
                 HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 

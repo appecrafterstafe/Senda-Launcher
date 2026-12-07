@@ -116,8 +116,16 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        registerReceiver(systemReceiver, pkgFilter)
-        registerReceiver(systemReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(systemReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(systemReceiver, pkgFilter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(systemReceiver, screenOffFilter)
+        }
 
         setContent {
             LaunchedEffect(
@@ -182,8 +190,21 @@ class MainActivity : ComponentActivity() {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
                     onUnlock = { isLockedState = false },
-                    onQuickDialer = { startActivity(Intent(Intent.ACTION_DIAL)) },
-                    onQuickCamera = { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
+                    onQuickDialer = {
+                        try {
+                            startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {
+                        }
+                    },
+                    onQuickCamera = {
+                        try {
+                            startActivity(
+                                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
                 )
             } else if (settingsPageState != null) {
                 SettingsScreen(
@@ -246,6 +267,9 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationAccess = {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
+                    onOpenRestrictedSettings = {
+                        NotificationStore.openAppDetailsSettings(this@MainActivity)
+                    },
                     onTestLock = {
                         settingsPageState = null
                         isLockedState = true
@@ -297,11 +321,14 @@ class MainActivity : ComponentActivity() {
         ).filter { it.isNotBlank() }.distinct()
 
         for (pkg in candidates) {
-            val intent = packageManager.getLaunchIntentForPackage(pkg)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
-                return
+            try {
+                val intent = packageManager.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    return
+                }
+            } catch (_: Exception) {
             }
         }
         settingsPageState = "main"
@@ -316,11 +343,17 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {
         }
-        repository.launchApp(item.packageName)
+        try {
+            repository.launchApp(item.packageName)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterReceiver(systemReceiver)
+        try {
+            unregisterReceiver(systemReceiver)
+        } catch (_: Exception) {
+        }
     }
 }

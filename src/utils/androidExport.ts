@@ -179,11 +179,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         applicationId = "${pkgId}"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 10 + ciRun
+        versionName = "1.0.\$ciRun"
     }
 
     buildTypes {
@@ -396,6 +397,7 @@ object AutoCategorizer {
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -456,23 +458,45 @@ object NotificationStore {
     }
 
     fun refreshFromListener() {
-        serviceRef?.get()?.refreshActive()
+        try {
+            serviceRef?.get()?.refreshActive()
+        } catch (_: Exception) {
+        }
     }
 
     fun isPermissionGranted(context: Context): Boolean {
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ) ?: return false
-        val prefix = "\${context.packageName}/"
-        return flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+        return try {
+            val flat = Settings.Secure.getString(
+                context.contentResolver,
+                "enabled_notification_listeners"
+            ) ?: return false
+            val prefix = "\${context.packageName}/"
+            flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun openPermissionSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppDetailsSettings(context)
         }
-        context.startActivity(intent)
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
     }
 }
 `;
@@ -510,86 +534,84 @@ class SendaNotificationListener : NotificationListenerService() {
     }
 
     fun refreshActive() {
-        val active = try {
-            activeNotifications ?: emptyArray()
-        } catch (_: Exception) {
-            emptyArray()
-        }
+        try {
+            val active = activeNotifications ?: emptyArray()
+            val pm = packageManager
+            val prefs = LauncherPrefs(this)
+            val settings = prefs.loadSettings()
+            val preferredWeatherPkg = settings.weatherAppPackage.trim()
 
-        val pm = packageManager
-        val prefs = LauncherPrefs(this)
-        val settings = prefs.loadSettings()
-        val preferredWeatherPkg = settings.weatherAppPackage.trim()
+            var extractedWeather: WeatherInfo? = null
+            val list = mutableListOf<AppNotificationItem>()
 
-        var extractedWeather: WeatherInfo? = null
-        val list = mutableListOf<AppNotificationItem>()
+            for (sbn in active) {
+                val pkg = sbn.packageName ?: continue
+                if (pkg == packageName) continue
 
-        for (sbn in active) {
-            val pkg = sbn.packageName ?: continue
-            if (pkg == packageName) continue
+                val notif = sbn.notification ?: continue
+                val extras = notif.extras
+                val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
 
-            val notif = sbn.notification ?: continue
-            val extras = notif.extras
-            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-            val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-            val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
-
-            val isWeatherApp = (preferredWeatherPkg.isNotEmpty() && pkg == preferredWeatherPkg) ||
-                pkg.startsWith("de.wetteronline.wetterapp")
-            if (isWeatherApp && extractedWeather == null) {
-                val combined = "\$title \$text \$subText"
-                val match = tempRegex.find(combined)
-                if (match != null) {
-                    val tempVal = match.groupValues[1].toIntOrNull()
-                    if (tempVal != null) {
-                        val cleanedCond = text
-                            .replace(tempRegex, "")
-                            .replace("C", "")
-                            .trim(' ', '·', '-', '|', ',')
-                            .ifEmpty { "Tiempo & Radar" }
-                        val cityLabel = subText.ifEmpty {
-                            title.replace(tempRegex, "").trim(' ', '·', '-', '|', ',').ifEmpty { "Tiempo & Radar" }
+                val isWeatherApp = (preferredWeatherPkg.isNotEmpty() && pkg == preferredWeatherPkg) ||
+                    pkg.startsWith("de.wetteronline.wetterapp")
+                if (isWeatherApp && extractedWeather == null) {
+                    val combined = "\$title \$text \$subText"
+                    val match = tempRegex.find(combined)
+                    if (match != null) {
+                        val tempVal = match.groupValues[1].toIntOrNull()
+                        if (tempVal != null) {
+                            val cleanedCond = text
+                                .replace(tempRegex, "")
+                                .replace("C", "")
+                                .trim(' ', '·', '-', '|', ',')
+                                .ifEmpty { "Tiempo & Radar" }
+                            val cityLabel = subText.ifEmpty {
+                                title.replace(tempRegex, "").trim(' ', '·', '-', '|', ',').ifEmpty { "Tiempo & Radar" }
+                            }
+                            extractedWeather = WeatherInfo(
+                                tempCelsius = tempVal,
+                                condition = cleanedCond,
+                                city = cityLabel,
+                                updatedAtMillis = System.currentTimeMillis()
+                            )
                         }
-                        extractedWeather = WeatherInfo(
-                            tempCelsius = tempVal,
-                            condition = cleanedCond,
-                            city = cityLabel,
-                            updatedAtMillis = System.currentTimeMillis()
-                        )
                     }
                 }
-            }
 
-            if (sbn.isOngoing) continue
-            if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
-            if (title.isEmpty() && text.isEmpty()) continue
+                if (sbn.isOngoing) continue
+                if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
+                if (title.isEmpty() && text.isEmpty()) continue
 
-            val appLabel = try {
-                val info = pm.getApplicationInfo(pkg, 0)
-                pm.getApplicationLabel(info).toString()
-            } catch (_: Exception) {
-                pkg.substringAfterLast('.')
-            }
+                val appLabel = try {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    pm.getApplicationLabel(info).toString()
+                } catch (_: Exception) {
+                    pkg.substringAfterLast('.')
+                }
 
-            list.add(
-                AppNotificationItem(
-                    key = sbn.key,
-                    packageName = pkg,
-                    appLabel = appLabel,
-                    title = title.ifEmpty { appLabel },
-                    text = text,
-                    postTime = sbn.postTime,
-                    contentIntent = notif.contentIntent
+                list.add(
+                    AppNotificationItem(
+                        key = sbn.key,
+                        packageName = pkg,
+                        appLabel = appLabel,
+                        title = title.ifEmpty { appLabel },
+                        text = text,
+                        postTime = sbn.postTime,
+                        contentIntent = notif.contentIntent
+                    )
                 )
-            )
+            }
+
+            val sorted = list
+                .sortedByDescending { it.postTime }
+                .distinctBy { "\${it.packageName}_\${it.title}_\${it.text}" }
+                .take(12)
+
+            NotificationStore.update(sorted, extractedWeather)
+        } catch (_: Exception) {
         }
-
-        val sorted = list
-            .sortedByDescending { it.postTime }
-            .distinctBy { "\${it.packageName}_\${it.title}_\${it.text}" }
-            .take(12)
-
-        NotificationStore.update(sorted, extractedWeather)
     }
 }
 `;
@@ -975,6 +997,7 @@ fun SettingsScreen(
     onSwapDockSlot: (Int, String) -> Unit,
     onRequestWeatherGps: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onOpenRestrictedSettings: () -> Unit,
     onTestLock: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1258,6 +1281,16 @@ fun SettingsScreen(
                     fontFamily = fontFamily,
                     onClick = onRequestNotificationAccess
                 )
+                if (!notificationPermissionGranted) {
+                    SettingsActionRow(
+                        title = "Si Android bloquea el permiso (ajustes restringidos)",
+                        value = "Info app ⋮",
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = onOpenRestrictedSettings
+                    )
+                }
 
                 HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 
@@ -1806,7 +1839,7 @@ fun LauncherScreen(
                                             fontFamily = fontFamily
                                         )
                                         Text(
-                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar",
+                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar. Si Android lo bloquea: Info de la app → ⋮ → Permitir ajustes restringidos.",
                                             color = mutedColor,
                                             fontSize = 12.sp,
                                             fontFamily = fontFamily,
@@ -2457,8 +2490,16 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        registerReceiver(systemReceiver, pkgFilter)
-        registerReceiver(systemReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(systemReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(systemReceiver, pkgFilter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(systemReceiver, screenOffFilter)
+        }
 
         setContent {
             LaunchedEffect(
@@ -2523,8 +2564,21 @@ class MainActivity : ComponentActivity() {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
                     onUnlock = { isLockedState = false },
-                    onQuickDialer = { startActivity(Intent(Intent.ACTION_DIAL)) },
-                    onQuickCamera = { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
+                    onQuickDialer = {
+                        try {
+                            startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {
+                        }
+                    },
+                    onQuickCamera = {
+                        try {
+                            startActivity(
+                                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
                 )
             } else if (settingsPageState != null) {
                 SettingsScreen(
@@ -2587,6 +2641,9 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationAccess = {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
+                    onOpenRestrictedSettings = {
+                        NotificationStore.openAppDetailsSettings(this@MainActivity)
+                    },
                     onTestLock = {
                         settingsPageState = null
                         isLockedState = true
@@ -2638,11 +2695,14 @@ class MainActivity : ComponentActivity() {
         ).filter { it.isNotBlank() }.distinct()
 
         for (pkg in candidates) {
-            val intent = packageManager.getLaunchIntentForPackage(pkg)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
-                return
+            try {
+                val intent = packageManager.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    return
+                }
+            } catch (_: Exception) {
             }
         }
         settingsPageState = "main"
@@ -2657,12 +2717,18 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {
         }
-        repository.launchApp(item.packageName)
+        try {
+            repository.launchApp(item.packageName)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterReceiver(systemReceiver)
+        try {
+            unregisterReceiver(systemReceiver)
+        } catch (_: Exception) {
+        }
     }
 }
 `;
@@ -2734,6 +2800,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Conservar firma debug entre compilaciones
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ${pascalName.toLowerCase()}-debug-keystore-v1
 
       - name: Compilar APK de prueba (Debug)
         run: gradle assembleDebug --no-daemon

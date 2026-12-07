@@ -339,7 +339,7 @@ fun LauncherScreen(
                                             fontFamily = fontFamily
                                         )
                                         Text(
-                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar",
+                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar. Si Android lo bloquea: Info de la app → ⋮ → Permitir ajustes restringidos.",
                                             color = mutedColor,
                                             fontSize = 12.sp,
                                             fontFamily = fontFamily,
