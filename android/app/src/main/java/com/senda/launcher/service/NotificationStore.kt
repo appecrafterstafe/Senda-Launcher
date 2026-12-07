@@ -1,11 +1,13 @@
 package com.senda.launcher.service
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -69,14 +71,31 @@ object NotificationStore {
         }
     }
 
+    fun requestRebind(context: Context) {
+        try {
+            if (serviceRef?.get() == null) {
+                val cn = ComponentName(context, SendaNotificationListener::class.java)
+                NotificationListenerService.requestRebind(cn)
+            } else {
+                refreshFromListener()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun isPermissionGranted(context: Context): Boolean {
         return try {
             val flat = Settings.Secure.getString(
                 context.contentResolver,
                 "enabled_notification_listeners"
             ) ?: return false
-            val prefix = "${context.packageName}/"
-            flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+            val cn = ComponentName(context, SendaNotificationListener::class.java).flattenToString()
+            val shortCn = ComponentName(context, SendaNotificationListener::class.java).flattenToShortString()
+            flat.split(":").any {
+                it.equals(cn, ignoreCase = true) ||
+                    it.equals(shortCn, ignoreCase = true) ||
+                    it.contains(context.packageName)
+            }
         } catch (_: Exception) {
             false
         }

@@ -1,6 +1,7 @@
 package com.senda.launcher.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,11 +19,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +44,9 @@ import com.senda.launcher.model.WeatherInfo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,6 +66,7 @@ fun LauncherScreen(
     onDismissNotification: (String) -> Unit,
     onClearNotifications: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onOpenRestrictedSettings: () -> Unit,
     onLockNow: () -> Unit,
     onLaunchApp: (String) -> Unit
 ) {
@@ -74,6 +81,7 @@ fun LauncherScreen(
 
     val itemSp = settings.fontScale.itemSp
     val categorySp = settings.fontScale.categorySp
+    val clockSp = settings.clockScale.homeSp
 
     var query by remember { mutableStateOf("") }
     var expandedCategory by remember { mutableStateOf<AppCategory?>(null) }
@@ -98,7 +106,7 @@ fun LauncherScreen(
                 .systemBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 18.dp)
         ) {
-            // Cabecera: Reloj + Clima + Opciones y Bloquear
+            // Cabecera: Reloj (tamaño independiente) + Clima con icono + Opciones y Bloquear
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -108,7 +116,8 @@ fun LauncherScreen(
                     Text(
                         text = timeFormat.format(now),
                         color = fgColor,
-                        fontSize = 44.sp,
+                        fontSize = clockSp.sp,
+                        lineHeight = (clockSp + 4).sp,
                         fontFamily = fontFamily,
                         fontWeight = FontWeight.Light,
                         letterSpacing = (-1).sp
@@ -132,17 +141,27 @@ fun LauncherScreen(
                         } else {
                             "Clima · Toca para abrir o configurar"
                         }
-                        Text(
-                            text = weatherLabel,
-                            color = mutedColor,
-                            fontSize = 13.sp,
-                            fontFamily = fontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier
                                 .clickable(onClick = onWeatherClick)
-                                .padding(top = 4.dp)
-                        )
+                                .padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            WeatherStatusIcon(
+                                condition = weather?.condition ?: "",
+                                tint = fgColor.copy(alpha = 0.8f),
+                                size = 16.dp
+                            )
+                            Text(
+                                text = weatherLabel,
+                                color = mutedColor,
+                                fontSize = 13.sp,
+                                fontFamily = fontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -322,15 +341,15 @@ fun LauncherScreen(
                             }
 
                             if (!notificationPermissionGranted) {
-                                Box(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(surfaceColor, RoundedCornerShape(12.dp))
                                         .border(1.dp, mutedColor.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
-                                        .clickable(onClick = onRequestNotificationAccess)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column {
+                                    Column(modifier = Modifier.clickable(onClick = onRequestNotificationAccess)) {
                                         Text(
                                             text = "Activar acceso a notificaciones",
                                             color = fgColor,
@@ -339,11 +358,24 @@ fun LauncherScreen(
                                             fontFamily = fontFamily
                                         )
                                         Text(
-                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar. Si Android lo bloquea: Info de la app → ⋮ → Permitir ajustes restringidos.",
+                                            text = "1) Tocá aquí para habilitar Senda Notificaciones.",
                                             color = mutedColor,
                                             fontSize = 12.sp,
                                             fontFamily = fontFamily,
                                             modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .border(1.dp, mutedColor.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onOpenRestrictedSettings)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Si sale bloqueado: Info app → ⋮ → Permitir ajustes restringidos",
+                                            color = fgColor.copy(alpha = 0.85f),
+                                            fontSize = 11.sp,
+                                            fontFamily = fontFamily
                                         )
                                     }
                                 }
@@ -487,7 +519,7 @@ fun LauncherScreen(
                     Text(
                         text = "Buscar aplicación...",
                         color = mutedColor,
-                        fontSize = itemSp.sp,
+                        fontSize = itemSp.coerceAtMost(20).sp,
                         fontFamily = fontFamily
                     )
                 }
@@ -495,7 +527,11 @@ fun LauncherScreen(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = fgColor, fontSize = itemSp.sp, fontFamily = fontFamily),
+                    textStyle = TextStyle(
+                        color = fgColor,
+                        fontSize = itemSp.coerceAtMost(20).sp,
+                        fontFamily = fontFamily
+                    ),
                     cursorBrush = SolidColor(fgColor),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -550,6 +586,108 @@ fun LauncherScreen(
 }
 
 @Composable
+fun WeatherStatusIcon(
+    condition: String,
+    tint: Color,
+    size: Dp = 16.dp
+) {
+    val c = condition.lowercase(Locale.getDefault())
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = (w * 0.11f).coerceAtLeast(1.8f)
+
+        fun drawCloud(topY: Float, scale: Float = 1f) {
+            val cw = w * scale
+            val ch = h * scale
+            val left = (w - cw) / 2f
+            drawCircle(
+                color = tint,
+                radius = cw * 0.22f,
+                center = Offset(left + cw * 0.48f, topY + ch * 0.34f),
+                style = Stroke(width = stroke)
+            )
+            drawCircle(
+                color = tint,
+                radius = cw * 0.16f,
+                center = Offset(left + cw * 0.28f, topY + ch * 0.44f),
+                style = Stroke(width = stroke)
+            )
+            drawLine(
+                color = tint,
+                start = Offset(left + cw * 0.22f, topY + ch * 0.58f),
+                end = Offset(left + cw * 0.78f, topY + ch * 0.58f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+
+        when {
+            c.contains("tormenta") -> {
+                drawCloud(topY = 0f, scale = 0.9f)
+                drawLine(tint, Offset(w * 0.52f, h * 0.56f), Offset(w * 0.40f, h * 0.78f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.40f, h * 0.78f), Offset(w * 0.58f, h * 0.78f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.58f, h * 0.78f), Offset(w * 0.46f, h * 0.96f), stroke, StrokeCap.Round)
+            }
+            c.contains("lluvia") || c.contains("llovizna") -> {
+                drawCloud(topY = 0f, scale = 0.9f)
+                drawLine(tint, Offset(w * 0.34f, h * 0.68f), Offset(w * 0.28f, h * 0.9f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.52f, h * 0.68f), Offset(w * 0.46f, h * 0.9f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.70f, h * 0.68f), Offset(w * 0.64f, h * 0.9f), stroke, StrokeCap.Round)
+            }
+            c.contains("nieve") -> {
+                val cx = w / 2f
+                val cy = h / 2f
+                val r = w * 0.36f
+                drawLine(tint, Offset(cx - r, cy), Offset(cx + r, cy), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx, cy - r), Offset(cx, cy + r), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.7f, cy - r * 0.7f), Offset(cx + r * 0.7f, cy + r * 0.7f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.7f, cy + r * 0.7f), Offset(cx + r * 0.7f, cy - r * 0.7f), stroke, StrokeCap.Round)
+            }
+            c.contains("niebla") -> {
+                drawLine(tint, Offset(w * 0.14f, h * 0.30f), Offset(w * 0.86f, h * 0.30f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.22f, h * 0.52f), Offset(w * 0.78f, h * 0.52f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.14f, h * 0.74f), Offset(w * 0.86f, h * 0.74f), stroke, StrokeCap.Round)
+            }
+            c.contains("algo nublado") || c.contains("parcial") -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.18f,
+                    center = Offset(w * 0.68f, h * 0.30f),
+                    style = Stroke(width = stroke)
+                )
+                drawCloud(topY = h * 0.14f, scale = 0.88f)
+            }
+            c.contains("nublado") -> {
+                drawCloud(topY = h * 0.12f, scale = 1f)
+            }
+            else -> {
+                val cx = w / 2f
+                val cy = h / 2f
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.22f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = stroke)
+                )
+                for (i in 0 until 8) {
+                    val angle = Math.toRadians((i * 45).toDouble())
+                    val r1 = w * 0.33f
+                    val r2 = w * 0.44f
+                    drawLine(
+                        color = tint,
+                        start = Offset(cx + (r1 * cos(angle)).toFloat(), cy + (r1 * sin(angle)).toFloat()),
+                        end = Offset(cx + (r2 * cos(angle)).toFloat(), cy + (r2 * sin(angle)).toFloat()),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppRow(
     app: InstalledApp,
     subtitle: String? = null,
@@ -563,6 +701,7 @@ private fun AppRow(
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
+    val adjustedSp = if (compact) (itemSp - 2).coerceAtLeast(12) else itemSp
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -591,7 +730,7 @@ private fun AppRow(
             Text(
                 text = app.label,
                 color = fgColor,
-                fontSize = itemSp.sp,
+                fontSize = adjustedSp.sp,
                 fontFamily = fontFamily,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

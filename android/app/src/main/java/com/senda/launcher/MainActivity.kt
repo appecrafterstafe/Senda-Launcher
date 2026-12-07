@@ -1,19 +1,26 @@
 package com.senda.launcher
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import androidx.activity.ComponentActivity
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.senda.launcher.data.AppRepository
 import com.senda.launcher.data.LauncherPrefs
 import com.senda.launcher.data.WeatherRepository
@@ -27,7 +34,7 @@ import com.senda.launcher.ui.LauncherScreen
 import com.senda.launcher.ui.LockScreen
 import com.senda.launcher.ui.SettingsScreen
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var repository: AppRepository
     private lateinit var prefs: LauncherPrefs
@@ -40,16 +47,23 @@ class MainActivity : ComponentActivity() {
     private var weatherState by mutableStateOf<WeatherInfo?>(null)
     private var weatherRefreshKey by mutableIntStateOf(0)
     private var notificationAccessGranted by mutableStateOf(false)
+    private var locationPermissionGranted by mutableStateOf(false)
+    private var isDefaultHomeGranted by mutableStateOf(false)
+    private var biometricAvailable by mutableStateOf(false)
     private var settingsPageState by mutableStateOf<String?>(null)
     private var isLockedState by mutableStateOf(false)
+    private var lockErrorHint by mutableStateOf<String?>(null)
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            locationPermissionGranted = granted
             if (granted) {
                 val updated = settingsState.copy(weatherCity = "")
                 settingsState = updated
                 prefs.saveSettings(updated)
                 weatherRefreshKey++
+            } else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                NotificationStore.openAppDetailsSettings(this)
             }
         }
 
@@ -59,6 +73,17 @@ class MainActivity : ComponentActivity() {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (settingsState.lockScreenEnabled) {
                         isLockedState = true
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (settingsState.lockScreenEnabled && isLockedState) {
+                        try {
+                            val showLock = Intent(this@MainActivity, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                            startActivity(showLock)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
                 else -> {
@@ -74,10 +99,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-        }
+        configureShowWhenLocked()
 
         repository = AppRepository(this)
         prefs = LauncherPrefs(this)
@@ -87,7 +109,7 @@ class MainActivity : ComponentActivity() {
         pinnedState = prefs.loadPinnedPackages()
         recentPackagesState = prefs.loadRecentPackages()
         weatherState = prefs.loadCachedWeather()
-        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        refreshPermissionStates()
         appsState = repository.loadLaunchableApps(
             pinnedPackages = pinnedState,
             focusMode = settingsState.focusMode
@@ -116,15 +138,18 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
-            registerReceiver(systemReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(systemReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(systemReceiver, pkgFilter)
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, screenOffFilter)
+            registerReceiver(systemReceiver, screenFilter)
         }
 
         setContent {
@@ -176,20 +201,39 @@ class MainActivity : ComponentActivity() {
             if (isLockedState && settingsState.lockScreenEnabled) {
                 LockScreen(
                     theme = settingsState.theme,
+                    clockScale = settingsState.clockScale,
                     weather = effectiveWeather,
                     showWeather = settingsState.showWeather,
                     weatherFahrenheit = settingsState.weatherFahrenheit,
                     notifications = NotificationStore.notifications,
                     notificationPermissionGranted = notificationAccessGranted,
+                    fingerprintEnabled = settingsState.fingerprintUnlock && biometricAvailable,
+                    fingerprintHint = lockErrorHint,
                     onOpenNotification = { item ->
-                        isLockedState = false
-                        openNotificationItem(item)
+                        if (settingsState.fingerprintUnlock && biometricAvailable) {
+                            promptFingerprintUnlock {
+                                unlockScreen()
+                                openNotificationItem(item)
+                            }
+                        } else {
+                            unlockScreen()
+                            openNotificationItem(item)
+                        }
                     },
                     onRequestNotificationAccess = {
-                        isLockedState = false
+                        unlockScreen()
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
-                    onUnlock = { isLockedState = false },
+                    onFingerprintUnlock = {
+                        promptFingerprintUnlock { unlockScreen() }
+                    },
+                    onUnlock = {
+                        if (settingsState.fingerprintUnlock && biometricAvailable) {
+                            promptFingerprintUnlock { unlockScreen() }
+                        } else {
+                            unlockScreen()
+                        }
+                    },
                     onQuickDialer = {
                         try {
                             startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -213,6 +257,9 @@ class MainActivity : ComponentActivity() {
                     pinnedPackages = pinnedState,
                     dockApps = dockApps,
                     notificationPermissionGranted = notificationAccessGranted,
+                    locationPermissionGranted = locationPermissionGranted,
+                    isDefaultLauncher = isDefaultHomeGranted,
+                    biometricAvailable = biometricAvailable,
                     initialPage = settingsPageState ?: "main",
                     onUpdateSettings = { next ->
                         val focusChanged = next.focusMode != settingsState.focusMode
@@ -270,8 +317,15 @@ class MainActivity : ComponentActivity() {
                     onOpenRestrictedSettings = {
                         NotificationStore.openAppDetailsSettings(this@MainActivity)
                     },
+                    onOpenDefaultHomeSettings = {
+                        openSettingsIntent(Settings.ACTION_HOME_SETTINGS)
+                    },
+                    onOpenSecuritySettings = {
+                        openSettingsIntent(Settings.ACTION_SECURITY_SETTINGS)
+                    },
                     onTestLock = {
                         settingsPageState = null
+                        lockErrorHint = null
                         isLockedState = true
                     },
                     onClose = { settingsPageState = null }
@@ -295,7 +349,13 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationAccess = {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
-                    onLockNow = { isLockedState = true },
+                    onOpenRestrictedSettings = {
+                        NotificationStore.openAppDetailsSettings(this@MainActivity)
+                    },
+                    onLockNow = {
+                        lockErrorHint = null
+                        isLockedState = true
+                    },
                     onLaunchApp = { pkg ->
                         recentPackagesState = prefs.recordLaunch(pkg)
                         repository.launchApp(pkg)
@@ -307,9 +367,117 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        val prevLocation = locationPermissionGranted
+        refreshPermissionStates()
         if (notificationAccessGranted) {
-            NotificationStore.refreshFromListener()
+            NotificationStore.requestRebind(this)
+        }
+        if (!prevLocation && locationPermissionGranted) {
+            weatherRefreshKey++
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureShowWhenLocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+    }
+
+    private fun refreshPermissionStates() {
+        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        locationPermissionGranted = weatherRepository.hasLocationPermission()
+        isDefaultHomeGranted = checkIsDefaultLauncher()
+        biometricAvailable = checkBiometricAvailable()
+    }
+
+    private fun checkIsDefaultLauncher(): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+            val resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved?.activityInfo?.packageName == packageName
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun checkBiometricAvailable(): Boolean {
+        return try {
+            val manager = BiometricManager.from(this)
+            manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun promptFingerprintUnlock(onUnlocked: () -> Unit) {
+        try {
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(
+                this,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        lockErrorHint = null
+                        onUnlocked()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                            errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                        ) {
+                            lockErrorHint = null
+                        } else {
+                            lockErrorHint = errString.toString()
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        super.onAuthenticationFailed()
+                        lockErrorHint = "Huella no reconocida, intenta de nuevo"
+                    }
+                }
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Senda Launcher")
+                .setSubtitle("Desbloquea con tu huella digital")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .setNegativeButtonText("Cancelar")
+                .build()
+            prompt.authenticate(info)
+        } catch (_: Exception) {
+            unlockScreen()
+        }
+    }
+
+    private fun unlockScreen() {
+        isLockedState = false
+        lockErrorHint = null
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val km = getSystemService(KeyguardManager::class.java)
+                if (km != null && km.isKeyguardLocked && !km.isKeyguardSecure) {
+                    km.requestDismissKeyguard(this, null)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openSettingsIntent(action: String) {
+        try {
+            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            NotificationStore.openAppDetailsSettings(this)
         }
     }
 

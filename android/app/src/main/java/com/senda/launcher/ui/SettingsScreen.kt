@@ -32,6 +32,9 @@ fun SettingsScreen(
     pinnedPackages: Set<String>,
     dockApps: List<InstalledApp>,
     notificationPermissionGranted: Boolean,
+    locationPermissionGranted: Boolean,
+    isDefaultLauncher: Boolean,
+    biometricAvailable: Boolean,
     initialPage: String = "main",
     onUpdateSettings: (LauncherSettings) -> Unit,
     onTogglePinned: (String) -> Unit,
@@ -39,6 +42,8 @@ fun SettingsScreen(
     onRequestWeatherGps: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
     onOpenRestrictedSettings: () -> Unit,
+    onOpenDefaultHomeSettings: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
     onTestLock: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -241,7 +246,7 @@ fun SettingsScreen(
                     }
                 }
 
-                OptionSectionTitle("Tamaño de letra", mutedColor, fontFamily)
+                OptionSectionTitle("Tamaño de letra de la lista", mutedColor, fontFamily)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FontScaleMode.entries.forEach { scale ->
                         ChoiceChip(
@@ -253,6 +258,22 @@ fun SettingsScreen(
                             fontFamily = fontFamily,
                             modifier = Modifier.weight(1f),
                             onClick = { onUpdateSettings(settings.copy(fontScale = scale)) }
+                        )
+                    }
+                }
+
+                OptionSectionTitle("Tamaño del reloj", mutedColor, fontFamily)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClockScaleMode.entries.forEach { scale ->
+                        ChoiceChip(
+                            label = scale.labelEs,
+                            selected = settings.clockScale == scale,
+                            fgColor = fgColor,
+                            surfaceColor = surfaceColor,
+                            mutedColor = mutedColor,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onUpdateSettings(settings.copy(clockScale = scale)) }
                         )
                     }
                 }
@@ -304,7 +325,23 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 
-                // Notificaciones
+                OptionSectionTitle("Permisos y sistema", mutedColor, fontFamily)
+                SettingsActionRow(
+                    title = "Launcher predeterminado",
+                    value = if (isDefaultLauncher) "Activo" else "Elegir Senda",
+                    fgColor = fgColor,
+                    mutedColor = mutedColor,
+                    fontFamily = fontFamily,
+                    onClick = onOpenDefaultHomeSettings
+                )
+                SettingsActionRow(
+                    title = "Permiso de ubicación (clima GPS)",
+                    value = if (locationPermissionGranted) "Concedido" else "Permitir",
+                    fgColor = fgColor,
+                    mutedColor = mutedColor,
+                    fontFamily = fontFamily,
+                    onClick = onRequestWeatherGps
+                )
                 SettingsActionRow(
                     title = "Sector de notificaciones en pantalla",
                     value = if (settings.showNotificationsPanel) "Visible" else "Oculto",
@@ -325,7 +362,7 @@ fun SettingsScreen(
                 )
                 if (!notificationPermissionGranted) {
                     SettingsActionRow(
-                        title = "Si Android bloquea el permiso (ajustes restringidos)",
+                        title = "Si Android bloquea el switch (ajustes restringidos)",
                         value = "Info app ⋮",
                         fgColor = fgColor,
                         mutedColor = mutedColor,
@@ -476,8 +513,12 @@ fun SettingsScreen(
                     fontFamily = fontFamily,
                     onClick = { onUpdateSettings(settings.copy(focusMode = !settings.focusMode)) }
                 )
+
+                HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
+
+                OptionSectionTitle("Pantalla de bloqueo y huella", mutedColor, fontFamily)
                 SettingsActionRow(
-                    title = "Pantalla de bloqueo minimalista",
+                    title = "Pantalla de bloqueo de Senda",
                     value = if (settings.lockScreenEnabled) "Activa" else "Inactiva",
                     fgColor = fgColor,
                     mutedColor = mutedColor,
@@ -485,6 +526,34 @@ fun SettingsScreen(
                     onClick = { onUpdateSettings(settings.copy(lockScreenEnabled = !settings.lockScreenEnabled)) }
                 )
                 if (settings.lockScreenEnabled) {
+                    SettingsActionRow(
+                        title = "Desbloqueo por huella",
+                        value = if (!biometricAvailable) {
+                            "Configurar en tel."
+                        } else if (settings.fingerprintUnlock) {
+                            "Activado"
+                        } else {
+                            "Desactivado"
+                        },
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = {
+                            if (!biometricAvailable) {
+                                onOpenSecuritySettings()
+                            } else {
+                                onUpdateSettings(settings.copy(fingerprintUnlock = !settings.fingerprintUnlock))
+                            }
+                        }
+                    )
+                    SettingsActionRow(
+                        title = "Seguridad del sistema (huella o quitar bloqueo nativo)",
+                        value = "Ajustes",
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = onOpenSecuritySettings
+                    )
                     SettingsActionRow(
                         title = "Probar pantalla de bloqueo ahora",
                         value = "Bloquear",

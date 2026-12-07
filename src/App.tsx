@@ -25,6 +25,7 @@ const DEFAULT_CONFIG: LauncherConfig = {
   theme: 'amoled',
   displayMode: 'monochrome-icon',
   fontScale: 'large',
+  clockScale: 'medium',
   iconStyle: 'adapted',
   dockCount: 4,
   dockPackageNames: [
@@ -48,6 +49,7 @@ const DEFAULT_CONFIG: LauncherConfig = {
   weatherAppPackage: 'de.wetteronline.wetterapp',
   readingWarmth: 45,
   lockScreenEnabled: true,
+  fingerprintUnlock: true,
   lockClockStyle: 'minimal',
   lockShowNotifications: true,
   lockShowQuickActions: true,

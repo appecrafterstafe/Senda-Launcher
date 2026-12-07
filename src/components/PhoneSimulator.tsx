@@ -7,6 +7,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
   CloudSun,
   Fingerprint,
   Lock,
@@ -14,11 +19,16 @@ import {
   Pin,
   Search,
   Settings,
+  Snowflake,
+  Sun,
+  Unlock,
   Wifi,
+  Wind,
   X,
 } from 'lucide-react';
 import type {
   AppCategory,
+  ClockScaleOption,
   FontScaleOption,
   IconStyleOption,
   LauncherApp,
@@ -64,6 +74,25 @@ function mapWmoWeatherEs(code: number): string {
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'Nieve';
   if (code >= 95) return 'Tormenta';
   return 'Templado';
+}
+
+function WeatherConditionIcon({
+  condition,
+  className = 'w-4 h-4',
+}: {
+  condition: string;
+  className?: string;
+}) {
+  const c = condition.toLowerCase();
+  if (c.includes('tormenta')) return <CloudLightning className={className} />;
+  if (c.includes('llovizna')) return <CloudDrizzle className={className} />;
+  if (c.includes('lluvia')) return <CloudRain className={className} />;
+  if (c.includes('nieve')) return <Snowflake className={className} />;
+  if (c.includes('niebla')) return <CloudFog className={className} />;
+  if (c.includes('algo nublado') || c.includes('parcial')) return <CloudSun className={className} />;
+  if (c.includes('nublado')) return <Cloud className={className} />;
+  if (c.includes('despejado') || c.includes('soleado')) return <Sun className={className} />;
+  return <Wind className={className} />;
 }
 
 interface WeatherSnapshot {
@@ -304,15 +333,28 @@ export function PhoneSimulator({
   const fontMetrics = useMemo(() => {
     switch (config.fontScale) {
       case 'small':
-        return { item: 'text-[13px]', cat: 'text-[14px]', compact: 'text-[12px]' };
+        return { item: 'text-[12px]', cat: 'text-[13px]', compact: 'text-[11px]' };
       case 'medium':
-        return { item: 'text-[15px]', cat: 'text-[16px]', compact: 'text-[13px]' };
+        return { item: 'text-[15px]', cat: 'text-[17px]', compact: 'text-[14px]' };
       case 'large':
-        return { item: 'text-[17px]', cat: 'text-[18px]', compact: 'text-[14px]' };
+        return { item: 'text-[19px]', cat: 'text-[21px]', compact: 'text-[16px]' };
       case 'xlarge':
-        return { item: 'text-[19px]', cat: 'text-[20px]', compact: 'text-[15px]' };
+        return { item: 'text-[24px]', cat: 'text-[26px]', compact: 'text-[19px]' };
     }
   }, [config.fontScale]);
+
+  const clockMetrics = useMemo(() => {
+    switch (config.clockScale ?? 'medium') {
+      case 'small':
+        return { home: 'text-[28px]', lock: 'text-[44px]' };
+      case 'medium':
+        return { home: 'text-[38px]', lock: 'text-[58px]' };
+      case 'large':
+        return { home: 'text-[48px]', lock: 'text-[72px]' };
+      case 'xlarge':
+        return { home: 'text-[58px]', lock: 'text-[84px]' };
+    }
+  }, [config.clockScale]);
 
   const themeClasses = useMemo(() => {
     if (config.theme === 'ereader') {
@@ -560,12 +602,12 @@ export function PhoneSimulator({
                 </div>
 
                 <div
-                  className={`tabular-nums leading-none ${
+                  className={`tabular-nums leading-none ${clockMetrics.lock} ${
                     config.lockClockStyle === 'editorial'
-                      ? 'font-serif text-[58px] font-normal tracking-tight'
+                      ? 'font-serif font-normal tracking-tight'
                       : config.lockClockStyle === 'compact'
-                      ? 'text-[38px] font-semibold tracking-tight'
-                      : 'text-[64px] font-light tracking-tight'
+                      ? 'font-semibold tracking-tight'
+                      : 'font-light tracking-tight'
                   }`}
                 >
                   {timeString}
@@ -580,7 +622,7 @@ export function PhoneSimulator({
                   <div
                     className={`pt-1 inline-flex items-center gap-1.5 text-xs ${themeClasses.muted}`}
                   >
-                    <CloudSun className="w-3.5 h-3.5" />
+                    <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
                     <span>{formatWeatherText()}</span>
                   </div>
                 )}
@@ -652,10 +694,19 @@ export function PhoneSimulator({
                     type="button"
                     onClick={onToggleLock}
                     aria-label="Desbloquear dispositivo"
-                    className={`flex flex-col items-center gap-1.5 px-4 py-2 rounded-2xl border transition-colors ${themeClasses.surface}`}
+                    className={`flex flex-col items-center gap-1.5 px-5 py-2.5 rounded-2xl border transition-colors ${themeClasses.surface}`}
                   >
-                    <Fingerprint className="w-5 h-5" />
-                    <span className="text-[11px] font-medium">Desbloquear</span>
+                    {config.fingerprintUnlock ? (
+                      <>
+                        <Fingerprint className="w-6 h-6" />
+                        <span className="text-[11px] font-medium">Huella · Desbloquear</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-5 h-5" />
+                        <span className="text-[11px] font-medium">Desbloquear</span>
+                      </>
+                    )}
                   </button>
 
                   {config.lockShowQuickActions ? (
@@ -733,6 +784,32 @@ export function PhoneSimulator({
                         onClick={() => onChangeConfig({ ...config, fontScale: id })}
                         className={`py-2 rounded-lg border font-medium ${
                           config.fontScale === id ? themeClasses.toast : themeClasses.surface
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Tamaño del reloj */}
+                <div className="space-y-2">
+                  <div className={`font-medium ${themeClasses.muted}`}>Tamaño del reloj</div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        ['small', 'Chico'],
+                        ['medium', 'Mediano'],
+                        ['large', 'Grande'],
+                        ['xlarge', 'Giga'],
+                      ] as [ClockScaleOption, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onChangeConfig({ ...config, clockScale: id })}
+                        className={`py-2 rounded-lg border font-medium ${
+                          (config.clockScale ?? 'medium') === id ? themeClasses.toast : themeClasses.surface
                         }`}
                       >
                         {label}
@@ -900,6 +977,24 @@ export function PhoneSimulator({
                       {config.lockScreenEnabled ? 'Activa' : 'Inactiva'}
                     </span>
                   </button>
+
+                  {config.lockScreenEnabled && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig({
+                          ...config,
+                          fingerprintUnlock: !config.fingerprintUnlock,
+                        })
+                      }
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border ${themeClasses.surface}`}
+                    >
+                      <span className="font-medium">Desbloqueo por huella</span>
+                      <span className={themeClasses.muted}>
+                        {config.fingerprintUnlock ? 'Activo' : 'No'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1088,7 +1183,7 @@ export function PhoneSimulator({
               {/* Clock & Minimalist Header + Weather + Opciones button */}
               <div className="relative z-10 px-6 pt-3 pb-2.5 flex items-start justify-between shrink-0">
                 <div>
-                  <div className="text-[38px] leading-none font-light tracking-tight tabular-nums">
+                  <div className={`${clockMetrics.home} leading-none font-light tracking-tight tabular-nums`}>
                     {timeString}
                   </div>
                   <div className={`mt-1.5 flex items-center gap-1.5 text-xs ${themeClasses.muted}`}>
@@ -1120,9 +1215,9 @@ export function PhoneSimulator({
                         }
                       }}
                       title="Abrir app del clima"
-                      className={`mt-1 inline-flex items-center gap-1.5 text-xs hover:opacity-100 ${themeClasses.muted}`}
+                      className={`mt-1.5 inline-flex items-center gap-1.5 text-xs hover:opacity-100 ${themeClasses.muted}`}
                     >
-                      <CloudSun className="w-3.5 h-3.5" />
+                      <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
                       <span>{formatWeatherText()}</span>
                     </button>
                   )}

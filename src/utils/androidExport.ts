@@ -62,6 +62,15 @@ export function generateAndroidProjectFiles(
       ? 'WeatherSourceMode.MET_NO'
       : 'WeatherSourceMode.AUTO';
 
+  const kotlinClockEnum =
+    config.clockScale === 'small'
+      ? 'ClockScaleMode.CHICO'
+      : config.clockScale === 'large'
+      ? 'ClockScaleMode.GRANDE'
+      : config.clockScale === 'xlarge'
+      ? 'ClockScaleMode.EXTRA'
+      : 'ClockScaleMode.MEDIANO';
+
   const warmthAlpha = ((config.readingWarmth / 100) * 0.24).toFixed(2);
   const safeLockMessage = config.lockMessage.replace(/"/g, '\\"');
   const safeWeatherCity = (config.weatherCity || '').replace(/"/g, '\\"');
@@ -93,6 +102,9 @@ export function generateAndroidProjectFiles(
     <!-- Clima minimalista en pantalla -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Desbloqueo por huella -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
 
     <application
         android:allowBackup="false"
@@ -220,6 +232,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.biometric:biometric:1.1.0")
 }
 `;
 
@@ -249,10 +262,17 @@ enum class LauncherThemeMode(val labelEs: String) {
 }
 
 enum class FontScaleMode(val labelEs: String, val itemSp: Int, val categorySp: Int) {
-    CHICA("Chica", 14, 15),
-    NORMAL("Normal", 16, 17),
-    GRANDE("Grande", 18, 20),
-    EXTRA("Extra", 21, 22)
+    CHICA("Chica", 13, 15),
+    NORMAL("Normal", 17, 19),
+    GRANDE("Grande", 22, 25),
+    EXTRA("Extra", 28, 32)
+}
+
+enum class ClockScaleMode(val labelEs: String, val homeSp: Int, val lockSp: Int) {
+    CHICO("Chico", 32, 46),
+    MEDIANO("Mediano", 44, 60),
+    GRANDE("Grande", 58, 76),
+    EXTRA("Giga", 72, 92)
 }
 
 enum class IconStyleMode(val labelEs: String) {
@@ -298,6 +318,7 @@ data class AppNotificationItem(
 data class LauncherSettings(
     val theme: LauncherThemeMode = ${kotlinThemeEnum},
     val fontScale: FontScaleMode = ${kotlinFontEnum},
+    val clockScale: ClockScaleMode = ${kotlinClockEnum},
     val iconStyle: IconStyleMode = ${kotlinIconEnum},
     val dockCount: Int = ${config.dockCount},
     val dockPackages: List<String> = listOf(${dockPackages}),
@@ -305,6 +326,7 @@ data class LauncherSettings(
     val showNotificationsPanel: Boolean = ${config.showNotificationsPanel},
     val focusMode: Boolean = ${config.focusMode},
     val lockScreenEnabled: Boolean = ${config.lockScreenEnabled},
+    val fingerprintUnlock: Boolean = ${config.fingerprintUnlock},
     val showWeather: Boolean = ${config.showWeather},
     val weatherCity: String = "${safeWeatherCity}",
     val weatherFahrenheit: Boolean = ${config.weatherUnit === 'F'},
@@ -395,12 +417,14 @@ object AutoCategorizer {
 
   const notificationStoreKt = `package ${pkgId}.service
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -464,14 +488,31 @@ object NotificationStore {
         }
     }
 
+    fun requestRebind(context: Context) {
+        try {
+            if (serviceRef?.get() == null) {
+                val cn = ComponentName(context, SendaNotificationListener::class.java)
+                NotificationListenerService.requestRebind(cn)
+            } else {
+                refreshFromListener()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun isPermissionGranted(context: Context): Boolean {
         return try {
             val flat = Settings.Secure.getString(
                 context.contentResolver,
                 "enabled_notification_listeners"
             ) ?: return false
-            val prefix = "\${context.packageName}/"
-            flat.split(":").any { it.startsWith(prefix) || it.contains(context.packageName) }
+            val cn = ComponentName(context, SendaNotificationListener::class.java).flattenToString()
+            val shortCn = ComponentName(context, SendaNotificationListener::class.java).flattenToShortString()
+            flat.split(":").any {
+                it.equals(cn, ignoreCase = true) ||
+                    it.equals(shortCn, ignoreCase = true) ||
+                    it.contains(context.packageName)
+            }
         } catch (_: Exception) {
             false
         }
@@ -619,6 +660,7 @@ class SendaNotificationListener : NotificationListenerService() {
   const prefsKt = `package ${pkgId}.data
 
 import android.content.Context
+import ${pkgId}.model.ClockScaleMode
 import ${pkgId}.model.FontScaleMode
 import ${pkgId}.model.IconStyleMode
 import ${pkgId}.model.LauncherSettings
@@ -634,11 +676,13 @@ class LauncherPrefs(context: Context) {
         val defaults = LauncherSettings()
         val themeName = prefs.getString("theme", defaults.theme.name) ?: defaults.theme.name
         val fontName = prefs.getString("font_scale", defaults.fontScale.name) ?: defaults.fontScale.name
+        val clockName = prefs.getString("clock_scale", defaults.clockScale.name) ?: defaults.clockScale.name
         val iconName = prefs.getString("icon_style", defaults.iconStyle.name) ?: defaults.iconStyle.name
         val sourceName = prefs.getString("weather_source", defaults.weatherSource.name) ?: defaults.weatherSource.name
 
         val theme = LauncherThemeMode.entries.firstOrNull { it.name == themeName } ?: defaults.theme
         val fontScale = FontScaleMode.entries.firstOrNull { it.name == fontName } ?: defaults.fontScale
+        val clockScale = ClockScaleMode.entries.firstOrNull { it.name == clockName } ?: defaults.clockScale
         val iconStyle = IconStyleMode.entries.firstOrNull { it.name == iconName } ?: defaults.iconStyle
         val weatherSource = WeatherSourceMode.entries.firstOrNull { it.name == sourceName } ?: defaults.weatherSource
 
@@ -652,6 +696,7 @@ class LauncherPrefs(context: Context) {
         return LauncherSettings(
             theme = theme,
             fontScale = fontScale,
+            clockScale = clockScale,
             iconStyle = iconStyle,
             dockCount = prefs.getInt("dock_count", defaults.dockCount),
             dockPackages = dockList,
@@ -659,6 +704,7 @@ class LauncherPrefs(context: Context) {
             showNotificationsPanel = prefs.getBoolean("show_notifications_panel", defaults.showNotificationsPanel),
             focusMode = prefs.getBoolean("focus_mode", defaults.focusMode),
             lockScreenEnabled = prefs.getBoolean("lock_enabled", defaults.lockScreenEnabled),
+            fingerprintUnlock = prefs.getBoolean("fingerprint_unlock", defaults.fingerprintUnlock),
             showWeather = prefs.getBoolean("show_weather", defaults.showWeather),
             weatherCity = prefs.getString("weather_city", defaults.weatherCity) ?: defaults.weatherCity,
             weatherFahrenheit = prefs.getBoolean("weather_fahrenheit", defaults.weatherFahrenheit),
@@ -672,6 +718,7 @@ class LauncherPrefs(context: Context) {
         prefs.edit()
             .putString("theme", settings.theme.name)
             .putString("font_scale", settings.fontScale.name)
+            .putString("clock_scale", settings.clockScale.name)
             .putString("icon_style", settings.iconStyle.name)
             .putInt("dock_count", settings.dockCount)
             .putString("dock_packages", settings.dockPackages.joinToString("|"))
@@ -679,6 +726,7 @@ class LauncherPrefs(context: Context) {
             .putBoolean("show_notifications_panel", settings.showNotificationsPanel)
             .putBoolean("focus_mode", settings.focusMode)
             .putBoolean("lock_enabled", settings.lockScreenEnabled)
+            .putBoolean("fingerprint_unlock", settings.fingerprintUnlock)
             .putBoolean("show_weather", settings.showWeather)
             .putString("weather_city", settings.weatherCity)
             .putBoolean("weather_fahrenheit", settings.weatherFahrenheit)
@@ -991,6 +1039,9 @@ fun SettingsScreen(
     pinnedPackages: Set<String>,
     dockApps: List<InstalledApp>,
     notificationPermissionGranted: Boolean,
+    locationPermissionGranted: Boolean,
+    isDefaultLauncher: Boolean,
+    biometricAvailable: Boolean,
     initialPage: String = "main",
     onUpdateSettings: (LauncherSettings) -> Unit,
     onTogglePinned: (String) -> Unit,
@@ -998,6 +1049,8 @@ fun SettingsScreen(
     onRequestWeatherGps: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
     onOpenRestrictedSettings: () -> Unit,
+    onOpenDefaultHomeSettings: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
     onTestLock: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1200,7 +1253,7 @@ fun SettingsScreen(
                     }
                 }
 
-                OptionSectionTitle("Tamaño de letra", mutedColor, fontFamily)
+                OptionSectionTitle("Tamaño de letra de la lista", mutedColor, fontFamily)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FontScaleMode.entries.forEach { scale ->
                         ChoiceChip(
@@ -1212,6 +1265,22 @@ fun SettingsScreen(
                             fontFamily = fontFamily,
                             modifier = Modifier.weight(1f),
                             onClick = { onUpdateSettings(settings.copy(fontScale = scale)) }
+                        )
+                    }
+                }
+
+                OptionSectionTitle("Tamaño del reloj", mutedColor, fontFamily)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ClockScaleMode.entries.forEach { scale ->
+                        ChoiceChip(
+                            label = scale.labelEs,
+                            selected = settings.clockScale == scale,
+                            fgColor = fgColor,
+                            surfaceColor = surfaceColor,
+                            mutedColor = mutedColor,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onUpdateSettings(settings.copy(clockScale = scale)) }
                         )
                     }
                 }
@@ -1263,6 +1332,23 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 
+                OptionSectionTitle("Permisos y sistema", mutedColor, fontFamily)
+                SettingsActionRow(
+                    title = "Launcher predeterminado",
+                    value = if (isDefaultLauncher) "Activo" else "Elegir",
+                    fgColor = fgColor,
+                    mutedColor = mutedColor,
+                    fontFamily = fontFamily,
+                    onClick = onOpenDefaultHomeSettings
+                )
+                SettingsActionRow(
+                    title = "Permiso de ubicación (clima GPS)",
+                    value = if (locationPermissionGranted) "Concedido" else "Permitir",
+                    fgColor = fgColor,
+                    mutedColor = mutedColor,
+                    fontFamily = fontFamily,
+                    onClick = onRequestWeatherGps
+                )
                 SettingsActionRow(
                     title = "Sector de notificaciones en pantalla",
                     value = if (settings.showNotificationsPanel) "Visible" else "Oculto",
@@ -1283,7 +1369,7 @@ fun SettingsScreen(
                 )
                 if (!notificationPermissionGranted) {
                     SettingsActionRow(
-                        title = "Si Android bloquea el permiso (ajustes restringidos)",
+                        title = "Si Android bloquea el switch (ajustes restringidos)",
                         value = "Info app ⋮",
                         fgColor = fgColor,
                         mutedColor = mutedColor,
@@ -1433,8 +1519,11 @@ fun SettingsScreen(
                     fontFamily = fontFamily,
                     onClick = { onUpdateSettings(settings.copy(focusMode = !settings.focusMode)) }
                 )
+                HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
+
+                OptionSectionTitle("Pantalla de bloqueo y huella", mutedColor, fontFamily)
                 SettingsActionRow(
-                    title = "Pantalla de bloqueo minimalista",
+                    title = "Pantalla de bloqueo de ${safeTitleKt}",
                     value = if (settings.lockScreenEnabled) "Activa" else "Inactiva",
                     fgColor = fgColor,
                     mutedColor = mutedColor,
@@ -1442,6 +1531,34 @@ fun SettingsScreen(
                     onClick = { onUpdateSettings(settings.copy(lockScreenEnabled = !settings.lockScreenEnabled)) }
                 )
                 if (settings.lockScreenEnabled) {
+                    SettingsActionRow(
+                        title = "Desbloqueo por huella",
+                        value = if (!biometricAvailable) {
+                            "Configurar en tel."
+                        } else if (settings.fingerprintUnlock) {
+                            "Activado"
+                        } else {
+                            "Desactivado"
+                        },
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = {
+                            if (!biometricAvailable) {
+                                onOpenSecuritySettings()
+                            } else {
+                                onUpdateSettings(settings.copy(fingerprintUnlock = !settings.fingerprintUnlock))
+                            }
+                        }
+                    )
+                    SettingsActionRow(
+                        title = "Seguridad del sistema (huella o bloqueo nativo)",
+                        value = "Ajustes",
+                        fgColor = fgColor,
+                        mutedColor = mutedColor,
+                        fontFamily = fontFamily,
+                        onClick = onOpenSecuritySettings
+                    )
                     SettingsActionRow(
                         title = "Probar pantalla de bloqueo ahora",
                         value = "Bloquear",
@@ -1516,6 +1633,7 @@ private fun SettingsActionRow(
   const screenKt = `package ${pkgId}.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1533,11 +1651,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1555,7 +1676,9 @@ import ${pkgId}.model.WeatherInfo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1575,6 +1698,7 @@ fun LauncherScreen(
     onDismissNotification: (String) -> Unit,
     onClearNotifications: () -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onOpenRestrictedSettings: () -> Unit,
     onLockNow: () -> Unit,
     onLaunchApp: (String) -> Unit
 ) {
@@ -1589,6 +1713,7 @@ fun LauncherScreen(
 
     val itemSp = settings.fontScale.itemSp
     val categorySp = settings.fontScale.categorySp
+    val clockSp = settings.clockScale.homeSp
 
     var query by remember { mutableStateOf("") }
     var expandedCategory by remember { mutableStateOf<AppCategory?>(null) }
@@ -1622,7 +1747,8 @@ fun LauncherScreen(
                     Text(
                         text = timeFormat.format(now),
                         color = fgColor,
-                        fontSize = 44.sp,
+                        fontSize = clockSp.sp,
+                        lineHeight = (clockSp + 4).sp,
                         fontFamily = fontFamily,
                         fontWeight = FontWeight.Light,
                         letterSpacing = (-1).sp
@@ -1646,17 +1772,27 @@ fun LauncherScreen(
                         } else {
                             "Clima · Toca para abrir o configurar"
                         }
-                        Text(
-                            text = weatherLabel,
-                            color = mutedColor,
-                            fontSize = 13.sp,
-                            fontFamily = fontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier
                                 .clickable(onClick = onWeatherClick)
-                                .padding(top = 4.dp)
-                        )
+                                .padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            WeatherStatusIcon(
+                                condition = weather?.condition ?: "",
+                                tint = fgColor.copy(alpha = 0.8f),
+                                size = 16.dp
+                            )
+                            Text(
+                                text = weatherLabel,
+                                color = mutedColor,
+                                fontSize = 13.sp,
+                                fontFamily = fontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -1822,15 +1958,15 @@ fun LauncherScreen(
                             }
 
                             if (!notificationPermissionGranted) {
-                                Box(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(surfaceColor, RoundedCornerShape(12.dp))
                                         .border(1.dp, mutedColor.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
-                                        .clickable(onClick = onRequestNotificationAccess)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column {
+                                    Column(modifier = Modifier.clickable(onClick = onRequestNotificationAccess)) {
                                         Text(
                                             text = "Activar acceso a notificaciones",
                                             color = fgColor,
@@ -1839,11 +1975,24 @@ fun LauncherScreen(
                                             fontFamily = fontFamily
                                         )
                                         Text(
-                                            text = "Ver avisos aquí y tomar datos de Tiempo & Radar. Si Android lo bloquea: Info de la app → ⋮ → Permitir ajustes restringidos.",
+                                            text = "1) Tocá aquí para habilitar las notificaciones.",
                                             color = mutedColor,
                                             fontSize = 12.sp,
                                             fontFamily = fontFamily,
                                             modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .border(1.dp, mutedColor.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onOpenRestrictedSettings)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Si sale bloqueado: Info app → ⋮ → Permitir ajustes restringidos",
+                                            color = fgColor.copy(alpha = 0.85f),
+                                            fontSize = 11.sp,
+                                            fontFamily = fontFamily
                                         )
                                     }
                                 }
@@ -1985,7 +2134,7 @@ fun LauncherScreen(
                     Text(
                         text = "Buscar aplicación...",
                         color = mutedColor,
-                        fontSize = itemSp.sp,
+                        fontSize = itemSp.coerceAtMost(20).sp,
                         fontFamily = fontFamily
                     )
                 }
@@ -1993,7 +2142,7 @@ fun LauncherScreen(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = fgColor, fontSize = itemSp.sp, fontFamily = fontFamily),
+                    textStyle = TextStyle(color = fgColor, fontSize = itemSp.coerceAtMost(20).sp, fontFamily = fontFamily),
                     cursorBrush = SolidColor(fgColor),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2045,6 +2194,108 @@ fun LauncherScreen(
 }
 
 @Composable
+fun WeatherStatusIcon(
+    condition: String,
+    tint: Color,
+    size: Dp = 16.dp
+) {
+    val c = condition.lowercase(Locale.getDefault())
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = (w * 0.11f).coerceAtLeast(1.8f)
+
+        fun drawCloud(topY: Float, scale: Float = 1f) {
+            val cw = w * scale
+            val ch = h * scale
+            val left = (w - cw) / 2f
+            drawCircle(
+                color = tint,
+                radius = cw * 0.22f,
+                center = Offset(left + cw * 0.48f, topY + ch * 0.34f),
+                style = Stroke(width = stroke)
+            )
+            drawCircle(
+                color = tint,
+                radius = cw * 0.16f,
+                center = Offset(left + cw * 0.28f, topY + ch * 0.44f),
+                style = Stroke(width = stroke)
+            )
+            drawLine(
+                color = tint,
+                start = Offset(left + cw * 0.22f, topY + ch * 0.58f),
+                end = Offset(left + cw * 0.78f, topY + ch * 0.58f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+
+        when {
+            c.contains("tormenta") -> {
+                drawCloud(topY = 0f, scale = 0.9f)
+                drawLine(tint, Offset(w * 0.52f, h * 0.56f), Offset(w * 0.40f, h * 0.78f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.40f, h * 0.78f), Offset(w * 0.58f, h * 0.78f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.58f, h * 0.78f), Offset(w * 0.46f, h * 0.96f), stroke, StrokeCap.Round)
+            }
+            c.contains("lluvia") || c.contains("llovizna") -> {
+                drawCloud(topY = 0f, scale = 0.9f)
+                drawLine(tint, Offset(w * 0.34f, h * 0.68f), Offset(w * 0.28f, h * 0.9f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.52f, h * 0.68f), Offset(w * 0.46f, h * 0.9f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.70f, h * 0.68f), Offset(w * 0.64f, h * 0.9f), stroke, StrokeCap.Round)
+            }
+            c.contains("nieve") -> {
+                val cx = w / 2f
+                val cy = h / 2f
+                val r = w * 0.36f
+                drawLine(tint, Offset(cx - r, cy), Offset(cx + r, cy), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx, cy - r), Offset(cx, cy + r), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.7f, cy - r * 0.7f), Offset(cx + r * 0.7f, cy + r * 0.7f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.7f, cy + r * 0.7f), Offset(cx + r * 0.7f, cy - r * 0.7f), stroke, StrokeCap.Round)
+            }
+            c.contains("niebla") -> {
+                drawLine(tint, Offset(w * 0.14f, h * 0.30f), Offset(w * 0.86f, h * 0.30f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.22f, h * 0.52f), Offset(w * 0.78f, h * 0.52f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.14f, h * 0.74f), Offset(w * 0.86f, h * 0.74f), stroke, StrokeCap.Round)
+            }
+            c.contains("algo nublado") || c.contains("parcial") -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.18f,
+                    center = Offset(w * 0.68f, h * 0.30f),
+                    style = Stroke(width = stroke)
+                )
+                drawCloud(topY = h * 0.14f, scale = 0.88f)
+            }
+            c.contains("nublado") -> {
+                drawCloud(topY = h * 0.12f, scale = 1f)
+            }
+            else -> {
+                val cx = w / 2f
+                val cy = h / 2f
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.22f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = stroke)
+                )
+                for (i in 0 until 8) {
+                    val angle = Math.toRadians((i * 45).toDouble())
+                    val r1 = w * 0.33f
+                    val r2 = w * 0.44f
+                    drawLine(
+                        color = tint,
+                        start = Offset(cx + (r1 * cos(angle)).toFloat(), cy + (r1 * sin(angle)).toFloat()),
+                        end = Offset(cx + (r2 * cos(angle)).toFloat(), cy + (r2 * sin(angle)).toFloat()),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppRow(
     app: InstalledApp,
     subtitle: String? = null,
@@ -2058,6 +2309,7 @@ private fun AppRow(
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
+    val adjustedSp = if (compact) (itemSp - 2).coerceAtLeast(12) else itemSp
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2086,7 +2338,7 @@ private fun AppRow(
             Text(
                 text = app.label,
                 color = fgColor,
-                fontSize = itemSp.sp,
+                fontSize = adjustedSp.sp,
                 fontFamily = fontFamily,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2160,6 +2412,7 @@ fun LauncherAppIcon(
 
   const lockScreenKt = `package ${pkgId}.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -2167,10 +2420,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -2178,6 +2436,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ${pkgId}.model.AppNotificationItem
+import ${pkgId}.model.ClockScaleMode
 import ${pkgId}.model.LauncherThemeMode
 import ${pkgId}.model.WeatherInfo
 import java.text.SimpleDateFormat
@@ -2188,13 +2447,17 @@ import kotlin.math.roundToInt
 @Composable
 fun LockScreen(
     theme: LauncherThemeMode,
+    clockScale: ClockScaleMode,
     weather: WeatherInfo?,
     showWeather: Boolean,
     weatherFahrenheit: Boolean,
     notifications: List<AppNotificationItem>,
     notificationPermissionGranted: Boolean,
+    fingerprintEnabled: Boolean,
+    fingerprintHint: String?,
     onOpenNotification: (AppNotificationItem) -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onFingerprintUnlock: () -> Unit,
     onUnlock: () -> Unit,
     onQuickDialer: () -> Unit,
     onQuickCamera: () -> Unit
@@ -2209,16 +2472,18 @@ fun LockScreen(
     val isEReader = theme == LauncherThemeMode.EREADER
     val fontFamily = if (isEReader) FontFamily.Serif else FontFamily.SansSerif
     val clockFont = if (clockStyle == "editorial" || isEReader) FontFamily.Serif else FontFamily.SansSerif
-    val clockSize = when (clockStyle) {
-        "editorial" -> 58.sp
-        "compact" -> 38.sp
-        else -> 64.sp
-    }
+    val clockSp = if (clockStyle == "compact") (clockScale.lockSp - 12).coerceAtLeast(30) else clockScale.lockSp
     val warmthTint = Color(0xFFD99B3A).copy(alpha = if (isEReader) ${warmthAlpha}f else 0f)
 
     val timeFormat = remember { SimpleDateFormat("${config.clock24h ? 'HH:mm' : 'hh:mm a'}", Locale.getDefault()) }
     val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale("es")) }
     val now = remember { Date() }
+
+    LaunchedEffect(fingerprintEnabled) {
+        if (fingerprintEnabled) {
+            onFingerprintUnlock()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Column(
@@ -2230,13 +2495,14 @@ fun LockScreen(
             horizontalAlignment = if (clockStyle == "compact") Alignment.Start else Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.padding(top = 28.dp),
+                modifier = Modifier.padding(top = 24.dp),
                 horizontalAlignment = if (clockStyle == "compact") Alignment.Start else Alignment.CenterHorizontally
             ) {
                 Text(
                     text = timeFormat.format(now),
                     color = fgColor,
-                    fontSize = clockSize,
+                    fontSize = clockSp.sp,
+                    lineHeight = (clockSp + 4).sp,
                     fontFamily = clockFont,
                     fontWeight = if (clockStyle == "compact") FontWeight.SemiBold else FontWeight.Light
                 )
@@ -2254,17 +2520,27 @@ fun LockScreen(
                         weather.tempCelsius
                     }
                     val unit = if (weatherFahrenheit) "°F" else "°C"
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "\$temp\$unit · \${weather.condition} · \${weather.city}",
-                        color = mutedColor,
-                        fontSize = 13.sp,
-                        fontFamily = fontFamily
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        WeatherStatusIcon(
+                            condition = weather.condition,
+                            tint = fgColor.copy(alpha = 0.85f),
+                            size = 16.dp
+                        )
+                        Text(
+                            text = "\$temp\$unit · \${weather.condition} · \${weather.city}",
+                            color = mutedColor,
+                            fontSize = 13.sp,
+                            fontFamily = fontFamily
+                        )
+                    }
                 }
                 ${
                   safeLockMessage.trim().length > 0
-                    ? `Spacer(modifier = Modifier.height(16.dp))
+                    ? `Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = "${safeLockMessage}",
                     color = mutedColor,
@@ -2282,6 +2558,7 @@ fun LockScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(surfaceColor, RoundedCornerShape(14.dp))
+                    .border(1.dp, mutedColor.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -2325,42 +2602,68 @@ fun LockScreen(
                 : ''
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ${
-                  config.lockShowQuickActions
-                    ? `Text(
-                    text = "Teléfono",
-                    color = mutedColor,
-                    fontSize = 13.sp,
-                    fontFamily = fontFamily,
-                    modifier = Modifier.clickable(onClick = onQuickDialer).padding(12.dp)
-                )`
-                    : 'Spacer(modifier = Modifier.width(64.dp))'
+                if (!fingerprintHint.isNullOrBlank()) {
+                    Text(
+                        text = fingerprintHint,
+                        color = mutedColor,
+                        fontSize = 12.sp,
+                        fontFamily = fontFamily,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .border(1.dp, mutedColor.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                        .clickable(onClick = onUnlock)
-                        .padding(horizontal = 22.dp, vertical = 12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Desbloquear", color = fgColor, fontSize = 13.sp, fontFamily = fontFamily)
-                }
+                    ${
+                      config.lockShowQuickActions
+                        ? `Text(
+                        text = "Teléfono",
+                        color = mutedColor,
+                        fontSize = 13.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.clickable(onClick = onQuickDialer).padding(12.dp)
+                    )`
+                        : 'Spacer(modifier = Modifier.width(64.dp))'
+                    }
 
-                ${
-                  config.lockShowQuickActions
-                    ? `Text(
-                    text = "Cámara",
-                    color = mutedColor,
-                    fontSize = 13.sp,
-                    fontFamily = fontFamily,
-                    modifier = Modifier.clickable(onClick = onQuickCamera).padding(12.dp)
-                )`
-                    : 'Spacer(modifier = Modifier.width(64.dp))'
+                    Column(
+                        modifier = Modifier
+                            .background(surfaceColor, RoundedCornerShape(18.dp))
+                            .border(1.dp, mutedColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                            .clickable(onClick = if (fingerprintEnabled) onFingerprintUnlock else onUnlock)
+                            .padding(horizontal = 22.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (fingerprintEnabled) {
+                            FingerprintGlyph(tint = fgColor)
+                        }
+                        Text(
+                            text = if (fingerprintEnabled) "Huella · Desbloquear" else "Desbloquear",
+                            color = fgColor,
+                            fontSize = 13.sp,
+                            fontFamily = fontFamily
+                        )
+                    }
+
+                    ${
+                      config.lockShowQuickActions
+                        ? `Text(
+                        text = "Cámara",
+                        color = mutedColor,
+                        fontSize = 13.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.clickable(onClick = onQuickCamera).padding(12.dp)
+                    )`
+                        : 'Spacer(modifier = Modifier.width(64.dp))'
+                    }
                 }
             }
         }
@@ -2370,24 +2673,74 @@ fun LockScreen(
         }
     }
 }
+
+@Composable
+private fun FingerprintGlyph(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.2f
+        drawArc(
+            color = tint,
+            startAngle = 195f,
+            sweepAngle = 150f,
+            useCenter = false,
+            topLeft = Offset(w * 0.14f, h * 0.10f),
+            size = Size(w * 0.72f, h * 0.72f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 185f,
+            sweepAngle = 175f,
+            useCenter = false,
+            topLeft = Offset(w * 0.27f, h * 0.24f),
+            size = Size(w * 0.46f, h * 0.46f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.40f, h * 0.38f),
+            size = Size(w * 0.20f, h * 0.26f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.50f),
+            end = Offset(w * 0.50f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
 `;
 
   const mainActivityKt = `package ${pkgId}
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import androidx.activity.ComponentActivity
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import ${pkgId}.data.AppRepository
 import ${pkgId}.data.LauncherPrefs
 import ${pkgId}.data.WeatherRepository
@@ -2401,7 +2754,7 @@ import ${pkgId}.ui.LauncherScreen
 import ${pkgId}.ui.LockScreen
 import ${pkgId}.ui.SettingsScreen
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var repository: AppRepository
     private lateinit var prefs: LauncherPrefs
@@ -2414,16 +2767,23 @@ class MainActivity : ComponentActivity() {
     private var weatherState by mutableStateOf<WeatherInfo?>(null)
     private var weatherRefreshKey by mutableIntStateOf(0)
     private var notificationAccessGranted by mutableStateOf(false)
+    private var locationPermissionGranted by mutableStateOf(false)
+    private var isDefaultHomeGranted by mutableStateOf(false)
+    private var biometricAvailable by mutableStateOf(false)
     private var settingsPageState by mutableStateOf<String?>(null)
     private var isLockedState by mutableStateOf(false)
+    private var lockErrorHint by mutableStateOf<String?>(null)
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            locationPermissionGranted = granted
             if (granted) {
                 val updated = settingsState.copy(weatherCity = "")
                 settingsState = updated
                 prefs.saveSettings(updated)
                 weatherRefreshKey++
+            } else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                NotificationStore.openAppDetailsSettings(this)
             }
         }
 
@@ -2433,6 +2793,17 @@ class MainActivity : ComponentActivity() {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (settingsState.lockScreenEnabled) {
                         isLockedState = true
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (settingsState.lockScreenEnabled && isLockedState) {
+                        try {
+                            val showLock = Intent(this@MainActivity, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                            startActivity(showLock)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
                 else -> {
@@ -2448,10 +2819,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-        }
+        configureShowWhenLocked()
 
         repository = AppRepository(this)
         prefs = LauncherPrefs(this)
@@ -2461,7 +2829,7 @@ class MainActivity : ComponentActivity() {
         pinnedState = prefs.loadPinnedPackages()
         recentPackagesState = prefs.loadRecentPackages()
         weatherState = prefs.loadCachedWeather()
-        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        refreshPermissionStates()
         appsState = repository.loadLaunchableApps(
             pinnedPackages = pinnedState,
             focusMode = settingsState.focusMode
@@ -2490,15 +2858,18 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
-            registerReceiver(systemReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(systemReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(systemReceiver, pkgFilter)
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, screenOffFilter)
+            registerReceiver(systemReceiver, screenFilter)
         }
 
         setContent {
@@ -2550,20 +2921,39 @@ class MainActivity : ComponentActivity() {
             if (isLockedState && settingsState.lockScreenEnabled) {
                 LockScreen(
                     theme = settingsState.theme,
+                    clockScale = settingsState.clockScale,
                     weather = effectiveWeather,
                     showWeather = settingsState.showWeather,
                     weatherFahrenheit = settingsState.weatherFahrenheit,
                     notifications = NotificationStore.notifications,
                     notificationPermissionGranted = notificationAccessGranted,
+                    fingerprintEnabled = settingsState.fingerprintUnlock && biometricAvailable,
+                    fingerprintHint = lockErrorHint,
                     onOpenNotification = { item ->
-                        isLockedState = false
-                        openNotificationItem(item)
+                        if (settingsState.fingerprintUnlock && biometricAvailable) {
+                            promptFingerprintUnlock {
+                                unlockScreen()
+                                openNotificationItem(item)
+                            }
+                        } else {
+                            unlockScreen()
+                            openNotificationItem(item)
+                        }
                     },
                     onRequestNotificationAccess = {
-                        isLockedState = false
+                        unlockScreen()
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
-                    onUnlock = { isLockedState = false },
+                    onFingerprintUnlock = {
+                        promptFingerprintUnlock { unlockScreen() }
+                    },
+                    onUnlock = {
+                        if (settingsState.fingerprintUnlock && biometricAvailable) {
+                            promptFingerprintUnlock { unlockScreen() }
+                        } else {
+                            unlockScreen()
+                        }
+                    },
                     onQuickDialer = {
                         try {
                             startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -2587,6 +2977,9 @@ class MainActivity : ComponentActivity() {
                     pinnedPackages = pinnedState,
                     dockApps = dockApps,
                     notificationPermissionGranted = notificationAccessGranted,
+                    locationPermissionGranted = locationPermissionGranted,
+                    isDefaultLauncher = isDefaultHomeGranted,
+                    biometricAvailable = biometricAvailable,
                     initialPage = settingsPageState ?: "main",
                     onUpdateSettings = { next ->
                         val focusChanged = next.focusMode != settingsState.focusMode
@@ -2644,8 +3037,15 @@ class MainActivity : ComponentActivity() {
                     onOpenRestrictedSettings = {
                         NotificationStore.openAppDetailsSettings(this@MainActivity)
                     },
+                    onOpenDefaultHomeSettings = {
+                        openSettingsIntent(Settings.ACTION_HOME_SETTINGS)
+                    },
+                    onOpenSecuritySettings = {
+                        openSettingsIntent(Settings.ACTION_SECURITY_SETTINGS)
+                    },
                     onTestLock = {
                         settingsPageState = null
+                        lockErrorHint = null
                         isLockedState = true
                     },
                     onClose = { settingsPageState = null }
@@ -2669,7 +3069,13 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationAccess = {
                         NotificationStore.openPermissionSettings(this@MainActivity)
                     },
-                    onLockNow = { isLockedState = true },
+                    onOpenRestrictedSettings = {
+                        NotificationStore.openAppDetailsSettings(this@MainActivity)
+                    },
+                    onLockNow = {
+                        lockErrorHint = null
+                        isLockedState = true
+                    },
                     onLaunchApp = { pkg ->
                         recentPackagesState = prefs.recordLaunch(pkg)
                         repository.launchApp(pkg)
@@ -2681,9 +3087,117 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        val prevLocation = locationPermissionGranted
+        refreshPermissionStates()
         if (notificationAccessGranted) {
-            NotificationStore.refreshFromListener()
+            NotificationStore.requestRebind(this)
+        }
+        if (!prevLocation && locationPermissionGranted) {
+            weatherRefreshKey++
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureShowWhenLocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+    }
+
+    private fun refreshPermissionStates() {
+        notificationAccessGranted = NotificationStore.isPermissionGranted(this)
+        locationPermissionGranted = weatherRepository.hasLocationPermission()
+        isDefaultHomeGranted = checkIsDefaultLauncher()
+        biometricAvailable = checkBiometricAvailable()
+    }
+
+    private fun checkIsDefaultLauncher(): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+            val resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved?.activityInfo?.packageName == packageName
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun checkBiometricAvailable(): Boolean {
+        return try {
+            val manager = BiometricManager.from(this)
+            manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun promptFingerprintUnlock(onUnlocked: () -> Unit) {
+        try {
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(
+                this,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        lockErrorHint = null
+                        onUnlocked()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                            errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                        ) {
+                            lockErrorHint = null
+                        } else {
+                            lockErrorHint = errString.toString()
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        super.onAuthenticationFailed()
+                        lockErrorHint = "Huella no reconocida, intenta de nuevo"
+                    }
+                }
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Senda Launcher")
+                .setSubtitle("Desbloquea con tu huella digital")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .setNegativeButtonText("Cancelar")
+                .build()
+            prompt.authenticate(info)
+        } catch (_: Exception) {
+            unlockScreen()
+        }
+    }
+
+    private fun unlockScreen() {
+        isLockedState = false
+        lockErrorHint = null
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val km = getSystemService(KeyguardManager::class.java)
+                if (km != null && km.isKeyguardLocked && !km.isKeyguardSecure) {
+                    km.requestDismissKeyguard(this, null)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openSettingsIntent(action: String) {
+        try {
+            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            NotificationStore.openAppDetailsSettings(this)
         }
     }
 

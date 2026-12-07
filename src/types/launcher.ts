@@ -28,6 +28,8 @@ export type DisplayMode = 'text-only' | 'monochrome-icon' | 'compact-grid';
 
 export type FontScaleOption = 'small' | 'medium' | 'large' | 'xlarge';
 
+export type ClockScaleOption = 'small' | 'medium' | 'large' | 'xlarge';
+
 export type IconStyleOption = 'adapted' | 'text-only' | 'original';
 
 export type WeatherSourceOption = 'auto' | 'ecmwf' | 'icon' | 'gfs' | 'metno';
@@ -62,6 +64,7 @@ export interface LauncherConfig {
   theme: LauncherTheme;
   displayMode: DisplayMode;
   fontScale: FontScaleOption;
+  clockScale: ClockScaleOption;
   iconStyle: IconStyleOption;
   dockCount: 0 | 3 | 4 | 5;
   dockPackageNames: string[];
@@ -80,6 +83,7 @@ export interface LauncherConfig {
   weatherAppPackage: string;
   readingWarmth: number;
   lockScreenEnabled: boolean;
+  fingerprintUnlock: boolean;
   lockClockStyle: LockClockStyle;
   lockShowNotifications: boolean;
   lockShowQuickActions: boolean;

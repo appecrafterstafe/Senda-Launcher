@@ -24,10 +24,17 @@ enum class LauncherThemeMode(val labelEs: String) {
 }
 
 enum class FontScaleMode(val labelEs: String, val itemSp: Int, val categorySp: Int) {
-    CHICA("Chica", 14, 15),
-    NORMAL("Normal", 16, 17),
-    GRANDE("Grande", 18, 20),
-    EXTRA("Extra", 21, 22)
+    CHICA("Chica", 13, 15),
+    NORMAL("Normal", 17, 19),
+    GRANDE("Grande", 22, 25),
+    EXTRA("Extra", 28, 32)
+}
+
+enum class ClockScaleMode(val labelEs: String, val homeSp: Int, val lockSp: Int) {
+    CHICO("Chico", 32, 46),
+    MEDIANO("Mediano", 44, 60),
+    GRANDE("Grande", 58, 76),
+    EXTRA("Giga", 72, 92)
 }
 
 enum class IconStyleMode(val labelEs: String) {
@@ -73,6 +80,7 @@ data class AppNotificationItem(
 data class LauncherSettings(
     val theme: LauncherThemeMode = LauncherThemeMode.AMOLED,
     val fontScale: FontScaleMode = FontScaleMode.GRANDE,
+    val clockScale: ClockScaleMode = ClockScaleMode.MEDIANO,
     val iconStyle: IconStyleMode = IconStyleMode.ADAPTADO,
     val dockCount: Int = 4,
     val dockPackages: List<String> = emptyList(),
@@ -80,6 +88,7 @@ data class LauncherSettings(
     val showNotificationsPanel: Boolean = true,
     val focusMode: Boolean = false,
     val lockScreenEnabled: Boolean = true,
+    val fingerprintUnlock: Boolean = true,
     val showWeather: Boolean = true,
     val weatherCity: String = "",
     val weatherFahrenheit: Boolean = false,

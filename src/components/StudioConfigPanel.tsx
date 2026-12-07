@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Lock, Plus, RotateCcw, Unlock } from 'lucide-react';
 import type {
+  ClockScaleOption,
   DisplayMode,
   FontScaleOption,
   IconStyleOption,
@@ -59,6 +60,13 @@ export function StudioConfigPanel({
     { id: 'medium', label: 'Normal' },
     { id: 'large', label: 'Grande' },
     { id: 'xlarge', label: 'Extra' },
+  ];
+
+  const clockScales: { id: ClockScaleOption; label: string }[] = [
+    { id: 'small', label: 'Chico' },
+    { id: 'medium', label: 'Mediano' },
+    { id: 'large', label: 'Grande' },
+    { id: 'xlarge', label: 'Giga' },
   ];
 
   const iconStyles: { id: IconStyleOption; label: string }[] = [
@@ -174,6 +182,29 @@ export function StudioConfigPanel({
                 }`}
               >
                 {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-zinc-900">Tamaño del reloj</h2>
+            <span className="text-xs text-zinc-500">Inicio y bloqueo</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+            {clockScales.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => update('clockScale', c.id)}
+                className={`py-2 px-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  config.clockScale === c.id
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                {c.label}
               </button>
             ))}
           </div>
@@ -323,6 +354,12 @@ export function StudioConfigPanel({
               />
             </div>
 
+            <ToggleRow
+              label="Desbloqueo por huella"
+              hint="Usa el lector biométrico de Android al desbloquear"
+              checked={config.fingerprintUnlock}
+              onChange={(v) => update('fingerprintUnlock', v)}
+            />
             <ToggleRow
               label="Resumen de avisos"
               hint="Muestra alertas en texto limpio sin iconos"

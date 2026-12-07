@@ -1,5 +1,6 @@
 package com.senda.launcher.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,10 +8,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -18,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senda.launcher.model.AppNotificationItem
+import com.senda.launcher.model.ClockScaleMode
 import com.senda.launcher.model.LauncherThemeMode
 import com.senda.launcher.model.WeatherInfo
 import java.text.SimpleDateFormat
@@ -28,13 +35,17 @@ import kotlin.math.roundToInt
 @Composable
 fun LockScreen(
     theme: LauncherThemeMode,
+    clockScale: ClockScaleMode,
     weather: WeatherInfo?,
     showWeather: Boolean,
     weatherFahrenheit: Boolean,
     notifications: List<AppNotificationItem>,
     notificationPermissionGranted: Boolean,
+    fingerprintEnabled: Boolean,
+    fingerprintHint: String?,
     onOpenNotification: (AppNotificationItem) -> Unit,
     onRequestNotificationAccess: () -> Unit,
+    onFingerprintUnlock: () -> Unit,
     onUnlock: () -> Unit,
     onQuickDialer: () -> Unit,
     onQuickCamera: () -> Unit
@@ -52,6 +63,12 @@ fun LockScreen(
     val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale("es")) }
     val now = remember { Date() }
 
+    LaunchedEffect(fingerprintEnabled) {
+        if (fingerprintEnabled) {
+            onFingerprintUnlock()
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Column(
             modifier = Modifier
@@ -62,13 +79,14 @@ fun LockScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.padding(top = 28.dp),
+                modifier = Modifier.padding(top = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = timeFormat.format(now),
                     color = fgColor,
-                    fontSize = 64.sp,
+                    fontSize = clockScale.lockSp.sp,
+                    lineHeight = (clockScale.lockSp + 4).sp,
                     fontFamily = fontFamily,
                     fontWeight = FontWeight.Light
                 )
@@ -86,15 +104,25 @@ fun LockScreen(
                         weather.tempCelsius
                     }
                     val unit = if (weatherFahrenheit) "°F" else "°C"
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "$temp$unit · ${weather.condition} · ${weather.city}",
-                        color = mutedColor,
-                        fontSize = 13.sp,
-                        fontFamily = fontFamily
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        WeatherStatusIcon(
+                            condition = weather.condition,
+                            tint = fgColor.copy(alpha = 0.85f),
+                            size = 16.dp
+                        )
+                        Text(
+                            text = "$temp$unit · ${weather.condition} · ${weather.city}",
+                            color = mutedColor,
+                            fontSize = 13.sp,
+                            fontFamily = fontFamily
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = "Menos pantalla, más foco",
                     color = mutedColor,
@@ -108,6 +136,7 @@ fun LockScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(surfaceColor, RoundedCornerShape(14.dp))
+                    .border(1.dp, mutedColor.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -149,45 +178,109 @@ fun LockScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Teléfono",
-                    color = mutedColor,
-                    fontSize = 13.sp,
-                    fontFamily = fontFamily,
-                    modifier = Modifier.clickable(onClick = onQuickDialer).padding(12.dp)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .border(1.dp, mutedColor.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                        .clickable(onClick = onUnlock)
-                        .padding(horizontal = 22.dp, vertical = 12.dp)
-                ) {
+                if (!fingerprintHint.isNullOrBlank()) {
                     Text(
-                        text = "Desbloquear",
-                        color = fgColor,
-                        fontSize = 13.sp,
-                        fontFamily = fontFamily
+                        text = fingerprintHint,
+                        color = mutedColor,
+                        fontSize = 12.sp,
+                        fontFamily = fontFamily,
+                        textAlign = TextAlign.Center
                     )
                 }
 
-                Text(
-                    text = "Cámara",
-                    color = mutedColor,
-                    fontSize = 13.sp,
-                    fontFamily = fontFamily,
-                    modifier = Modifier.clickable(onClick = onQuickCamera).padding(12.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Teléfono",
+                        color = mutedColor,
+                        fontSize = 13.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.clickable(onClick = onQuickDialer).padding(12.dp)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .background(surfaceColor, RoundedCornerShape(18.dp))
+                            .border(1.dp, mutedColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                            .clickable(onClick = if (fingerprintEnabled) onFingerprintUnlock else onUnlock)
+                            .padding(horizontal = 22.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (fingerprintEnabled) {
+                            FingerprintGlyph(tint = fgColor)
+                        }
+                        Text(
+                            text = if (fingerprintEnabled) "Huella · Desbloquear" else "Desbloquear",
+                            color = fgColor,
+                            fontSize = 13.sp,
+                            fontFamily = fontFamily
+                        )
+                    }
+
+                    Text(
+                        text = "Cámara",
+                        color = mutedColor,
+                        fontSize = 13.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.clickable(onClick = onQuickCamera).padding(12.dp)
+                    )
+                }
             }
         }
 
         if (theme == LauncherThemeMode.EREADER) {
             Box(modifier = Modifier.fillMaxSize().background(warmthTint))
         }
+    }
+}
+
+@Composable
+private fun FingerprintGlyph(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.2f
+        drawArc(
+            color = tint,
+            startAngle = 195f,
+            sweepAngle = 150f,
+            useCenter = false,
+            topLeft = Offset(w * 0.14f, h * 0.10f),
+            size = Size(w * 0.72f, h * 0.72f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 185f,
+            sweepAngle = 175f,
+            useCenter = false,
+            topLeft = Offset(w * 0.27f, h * 0.24f),
+            size = Size(w * 0.46f, h * 0.46f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.40f, h * 0.38f),
+            size = Size(w * 0.20f, h * 0.26f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.50f),
+            end = Offset(w * 0.50f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
     }
 }
