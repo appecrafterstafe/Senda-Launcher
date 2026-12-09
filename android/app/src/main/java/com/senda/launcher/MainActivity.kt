@@ -2,13 +2,18 @@ package com.senda.launcher
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.WindowManager
@@ -19,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.*
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.senda.launcher.data.AppRepository
@@ -27,6 +33,7 @@ import com.senda.launcher.data.WeatherRepository
 import com.senda.launcher.model.AppNotificationItem
 import com.senda.launcher.model.InstalledApp
 import com.senda.launcher.model.LauncherSettings
+import com.senda.launcher.model.SavedWebShortcut
 import com.senda.launcher.model.WeatherInfo
 import com.senda.launcher.model.WeatherSourceMode
 import com.senda.launcher.service.NotificationStore
@@ -40,6 +47,14 @@ class MainActivity : FragmentActivity() {
     private lateinit var prefs: LauncherPrefs
     private lateinit var weatherRepository: WeatherRepository
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeBiometricPrompt: BiometricPrompt? = null
+    private var biometricPromptInFlight = false
+    private var dismissKeyguardInFlight = false
+    private var sawSystemKeyguardLocked = false
+    private var suppressAutoBiometricOnce = false
+    private var receiversRegistered = false
+
     private var appsState by mutableStateOf<List<InstalledApp>>(emptyList())
     private var settingsState by mutableStateOf(LauncherSettings())
     private var pinnedState by mutableStateOf<Set<String>>(emptySet())
@@ -51,105 +66,163 @@ class MainActivity : FragmentActivity() {
     private var isDefaultHomeGranted by mutableStateOf(false)
     private var biometricAvailable by mutableStateOf(false)
     private var settingsPageState by mutableStateOf<String?>(null)
+    private var drawerOpenState by mutableStateOf(false)
+    private var homeResetSignal by mutableIntStateOf(0)
     private var isLockedState by mutableStateOf(false)
     private var lockErrorHint by mutableStateOf<String?>(null)
+    private var locationPermissionHint by mutableStateOf<String?>(null)
+    private var webShortcutsState by mutableStateOf<List<SavedWebShortcut>>(emptyList())
 
-    private val locationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            locationPermissionGranted = granted
-            if (granted) {
-                val updated = settingsState.copy(weatherCity = "")
-                settingsState = updated
-                prefs.saveSettings(updated)
-                weatherRefreshKey++
-            } else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                NotificationStore.openAppDetailsSettings(this)
+    companion object {
+        private const val REQUEST_CODE_LOCATION = 401
+    }
+
+    private val roleRequestLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            try {
+                refreshPermissionStates()
+            } catch (_: Throwable) {
             }
         }
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    if (settingsState.lockScreenEnabled) {
-                        isLockedState = true
-                    }
-                }
-                Intent.ACTION_SCREEN_ON -> {
-                    if (settingsState.lockScreenEnabled && isLockedState) {
-                        try {
-                            val showLock = Intent(this@MainActivity, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            startActivity(showLock)
-                        } catch (_: Exception) {
+            try {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        suppressAutoBiometricOnce = false
+                        biometricPromptInFlight = false
+                        dismissKeyguardInFlight = false
+                        activeBiometricPrompt?.cancelAuthentication()
+                        activeBiometricPrompt = null
+                        if (settingsState.lockScreenEnabled) {
+                            isLockedState = true
+                            sawSystemKeyguardLocked = isSystemKeyguardLocked()
+                            configureShowWhenLocked(true)
+                            mainHandler.postDelayed({
+                                if (isLockedState && isSystemKeyguardLocked()) {
+                                    sawSystemKeyguardLocked = true
+                                }
+                            }, 450L)
                         }
                     }
+                    Intent.ACTION_SCREEN_ON -> {
+                        suppressAutoBiometricOnce = false
+                        syncSystemKeyguardState()
+                        if (settingsState.lockScreenEnabled && isLockedState) {
+                            if (isSystemKeyguardLocked()) {
+                                sawSystemKeyguardLocked = true
+                            }
+                            configureShowWhenLocked(true)
+                            try {
+                                val showLock = Intent(this@MainActivity, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                }
+                                startActivity(showLock)
+                            } catch (_: Throwable) {
+                            }
+                            mainHandler.postDelayed({ triggerFingerprintIfReady() }, 180L)
+                        }
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        // Si el sensor lateral o bloqueo del sistema desbloqueó el dispositivo, desbloqueamos Senda también
+                        sawSystemKeyguardLocked = false
+                        if (isLockedState) {
+                            unlockScreen()
+                        }
+                    }
+                    else -> {
+                        reloadAppsList()
+                    }
                 }
-                else -> {
-                    appsState = repository.loadLaunchableApps(
-                        pinnedPackages = pinnedState,
-                        focusMode = settingsState.focusMode
-                    )
-                }
+            } catch (_: Throwable) {
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        configureShowWhenLocked()
+        try {
+            enableEdgeToEdge()
+        } catch (_: Throwable) {
+        }
+        try {
+            configureShowWhenLocked(false)
+        } catch (_: Throwable) {
+        }
 
         repository = AppRepository(this)
         prefs = LauncherPrefs(this)
         weatherRepository = WeatherRepository(this)
 
-        settingsState = prefs.loadSettings()
-        pinnedState = prefs.loadPinnedPackages()
-        recentPackagesState = prefs.loadRecentPackages()
-        weatherState = prefs.loadCachedWeather()
-        refreshPermissionStates()
-        appsState = repository.loadLaunchableApps(
-            pinnedPackages = pinnedState,
-            focusMode = settingsState.focusMode
-        )
+        try {
+            settingsState = prefs.loadSettings()
+            pinnedState = prefs.loadPinnedPackages()
+            recentPackagesState = prefs.loadRecentPackages()
+            weatherState = prefs.loadCachedWeather()
+            webShortcutsState = prefs.loadWebShortcuts()
+        } catch (_: Throwable) {
+        }
+        try {
+            refreshPermissionStates()
+        } catch (_: Throwable) {
+        }
+        try {
+            reloadAppsList()
+        } catch (_: Throwable) {
+        }
+        try {
+            handleIncomingShortcutIntent(intent)
+        } catch (_: Throwable) {
+        }
 
-        if (settingsState.dockPackages.isEmpty() && settingsState.dockCount > 0 && appsState.isNotEmpty()) {
-            val initialDock = (appsState.filter { it.isPinned } + appsState)
-                .distinctBy { it.packageName }
-                .take(settingsState.dockCount)
-                .map { it.packageName }
-            settingsState = settingsState.copy(dockPackages = initialDock)
-            prefs.saveSettings(settingsState)
+        try {
+            if (settingsState.dockPackages.isEmpty() && settingsState.dockCount > 0 && appsState.isNotEmpty()) {
+                val initialDock = (appsState.filter { it.isPinned } + appsState)
+                    .distinctBy { it.packageName }
+                    .take(settingsState.dockCount)
+                    .map { it.packageName }
+                settingsState = settingsState.copy(dockPackages = initialDock)
+                prefs.saveSettings(settingsState)
+            }
+        } catch (_: Throwable) {
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (settingsPageState != null) {
-                    settingsPageState = null
+                when {
+                    isLockedState && settingsState.lockScreenEnabled -> Unit
+                    settingsPageState != null -> settingsPageState = null
+                    drawerOpenState -> drawerOpenState = false
                 }
             }
         })
 
-        val pkgFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
-            addDataScheme("package")
-        }
-        val screenFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
-            registerReceiver(systemReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, pkgFilter)
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, screenFilter)
+        if (!receiversRegistered) {
+            try {
+                val pkgFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_PACKAGE_ADDED)
+                    addAction(Intent.ACTION_PACKAGE_REMOVED)
+                    addAction(Intent.ACTION_PACKAGE_CHANGED)
+                    addDataScheme("package")
+                }
+                val screenFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(systemReceiver, pkgFilter, Context.RECEIVER_EXPORTED)
+                    registerReceiver(systemReceiver, screenFilter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    registerReceiver(systemReceiver, pkgFilter)
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    registerReceiver(systemReceiver, screenFilter)
+                }
+                receiversRegistered = true
+            } catch (_: Throwable) {
+            }
         }
 
         setContent {
@@ -159,15 +232,18 @@ class MainActivity : FragmentActivity() {
                 settingsState.weatherSource,
                 weatherRefreshKey
             ) {
-                if (settingsState.showWeather) {
-                    val fresh = weatherRepository.fetchWeather(
-                        cityQuery = settingsState.weatherCity,
-                        source = settingsState.weatherSource
-                    )
-                    if (fresh != null) {
-                        weatherState = fresh
-                        prefs.saveCachedWeather(fresh)
+                try {
+                    if (settingsState.showWeather) {
+                        val fresh = weatherRepository.fetchWeather(
+                            cityQuery = settingsState.weatherCity,
+                            source = settingsState.weatherSource
+                        )
+                        if (fresh != null) {
+                            weatherState = fresh
+                            prefs.saveCachedWeather(fresh)
+                        }
                     }
+                } catch (_: Throwable) {
                 }
             }
 
@@ -202,6 +278,7 @@ class MainActivity : FragmentActivity() {
                 LockScreen(
                     theme = settingsState.theme,
                     clockScale = settingsState.clockScale,
+                    lockClockStyle = settingsState.lockClockStyle,
                     weather = effectiveWeather,
                     showWeather = settingsState.showWeather,
                     weatherFahrenheit = settingsState.weatherFahrenheit,
@@ -210,34 +287,25 @@ class MainActivity : FragmentActivity() {
                     fingerprintEnabled = settingsState.fingerprintUnlock && biometricAvailable,
                     fingerprintHint = lockErrorHint,
                     onOpenNotification = { item ->
-                        if (settingsState.fingerprintUnlock && biometricAvailable) {
-                            promptFingerprintUnlock {
-                                unlockScreen()
-                                openNotificationItem(item)
-                            }
-                        } else {
-                            unlockScreen()
+                        authenticateAndUnlock {
                             openNotificationItem(item)
                         }
                     },
                     onRequestNotificationAccess = {
-                        unlockScreen()
-                        NotificationStore.openPermissionSettings(this@MainActivity)
+                        authenticateAndUnlock {
+                            NotificationStore.openPermissionSettings(this@MainActivity)
+                        }
                     },
                     onFingerprintUnlock = {
-                        promptFingerprintUnlock { unlockScreen() }
+                        authenticateAndUnlock {}
                     },
                     onUnlock = {
-                        if (settingsState.fingerprintUnlock && biometricAvailable) {
-                            promptFingerprintUnlock { unlockScreen() }
-                        } else {
-                            unlockScreen()
-                        }
+                        authenticateAndUnlock {}
                     },
                     onQuickDialer = {
                         try {
                             startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
                         }
                     },
                     onQuickCamera = {
@@ -246,7 +314,7 @@ class MainActivity : FragmentActivity() {
                                 Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
                         }
                     }
                 )
@@ -256,8 +324,10 @@ class MainActivity : FragmentActivity() {
                     apps = appsState,
                     pinnedPackages = pinnedState,
                     dockApps = dockApps,
+                    webShortcuts = webShortcutsState,
                     notificationPermissionGranted = notificationAccessGranted,
                     locationPermissionGranted = locationPermissionGranted,
+                    locationPermissionHint = locationPermissionHint,
                     isDefaultLauncher = isDefaultHomeGranted,
                     biometricAvailable = biometricAvailable,
                     initialPage = settingsPageState ?: "main",
@@ -266,20 +336,14 @@ class MainActivity : FragmentActivity() {
                         settingsState = next
                         prefs.saveSettings(next)
                         if (focusChanged) {
-                            appsState = repository.loadLaunchableApps(
-                                pinnedPackages = pinnedState,
-                                focusMode = next.focusMode
-                            )
+                            reloadAppsList()
                         }
                     },
                     onTogglePinned = { pkg ->
                         val updated = if (pinnedState.contains(pkg)) pinnedState - pkg else pinnedState + pkg
                         pinnedState = updated
                         prefs.savePinnedPackages(updated)
-                        appsState = repository.loadLaunchableApps(
-                            pinnedPackages = updated,
-                            focusMode = settingsState.focusMode
-                        )
+                        reloadAppsList()
                     },
                     onSwapDockSlot = { slotIndex, newPkg ->
                         val limit = if (settingsState.dockCount <= 0) 4 else settingsState.dockCount
@@ -302,14 +366,7 @@ class MainActivity : FragmentActivity() {
                         settingsPageState = null
                     },
                     onRequestWeatherGps = {
-                        if (weatherRepository.hasLocationPermission()) {
-                            val updated = settingsState.copy(weatherCity = "")
-                            settingsState = updated
-                            prefs.saveSettings(updated)
-                            weatherRefreshKey++
-                        } else {
-                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }
+                        requestWeatherLocationSafely()
                     },
                     onRequestNotificationAccess = {
                         NotificationStore.openPermissionSettings(this@MainActivity)
@@ -318,15 +375,36 @@ class MainActivity : FragmentActivity() {
                         NotificationStore.openAppDetailsSettings(this@MainActivity)
                     },
                     onOpenDefaultHomeSettings = {
-                        openSettingsIntent(Settings.ACTION_HOME_SETTINGS)
+                        requestDefaultHomeRole()
                     },
                     onOpenSecuritySettings = {
                         openSettingsIntent(Settings.ACTION_SECURITY_SETTINGS)
                     },
+                    onAddWebShortcut = { label, url ->
+                        val cleanUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+                        val idKey = "webapp:${System.currentTimeMillis()}"
+                        prefs.saveWebShortcut(SavedWebShortcut(idKey = idKey, label = label, launchUri = cleanUrl))
+                        webShortcutsState = prefs.loadWebShortcuts()
+                        reloadAppsList()
+                    },
+                    onRemoveWebShortcut = { idKey ->
+                        prefs.removeWebShortcut(idKey)
+                        webShortcutsState = prefs.loadWebShortcuts()
+                        if (pinnedState.contains(idKey)) {
+                            val updatedPinned = pinnedState - idKey
+                            pinnedState = updatedPinned
+                            prefs.savePinnedPackages(updatedPinned)
+                        }
+                        reloadAppsList()
+                    },
                     onTestLock = {
                         settingsPageState = null
+                        drawerOpenState = false
                         lockErrorHint = null
+                        suppressAutoBiometricOnce = false
                         isLockedState = true
+                        configureShowWhenLocked(true)
+                        mainHandler.postDelayed({ triggerFingerprintIfReady() }, 180L)
                     },
                     onClose = { settingsPageState = null }
                 )
@@ -339,9 +417,29 @@ class MainActivity : FragmentActivity() {
                     weather = effectiveWeather,
                     notifications = NotificationStore.notifications,
                     notificationPermissionGranted = notificationAccessGranted,
+                    isDrawerOpen = drawerOpenState,
+                    homeResetSignal = homeResetSignal,
                     loadIcon = { pkg -> repository.getAppIcon(pkg) },
-                    onOpenSettings = { page -> settingsPageState = page },
+                    onDrawerOpenChange = { drawerOpenState = it },
+                    onOpenSettings = { page ->
+                        drawerOpenState = false
+                        settingsPageState = page
+                    },
                     onSwapDockSlot = { slotIndex -> settingsPageState = "swap:$slotIndex" },
+                    onReorderDock = { nextOrder ->
+                        val limit = if (settingsState.dockCount <= 0) 4 else settingsState.dockCount
+                        val next = settingsState.copy(dockPackages = nextOrder.take(limit))
+                        settingsState = next
+                        prefs.saveSettings(next)
+                    },
+                    onUpdateSettings = { next ->
+                        val focusChanged = next.focusMode != settingsState.focusMode
+                        settingsState = next
+                        prefs.saveSettings(next)
+                        if (focusChanged) {
+                            reloadAppsList()
+                        }
+                    },
                     onWeatherClick = { openSelectedWeatherApp() },
                     onOpenNotification = { item -> openNotificationItem(item) },
                     onDismissNotification = { key -> NotificationStore.dismiss(key) },
@@ -353,10 +451,15 @@ class MainActivity : FragmentActivity() {
                         NotificationStore.openAppDetailsSettings(this@MainActivity)
                     },
                     onLockNow = {
+                        drawerOpenState = false
                         lockErrorHint = null
+                        suppressAutoBiometricOnce = false
                         isLockedState = true
+                        configureShowWhenLocked(true)
+                        mainHandler.postDelayed({ triggerFingerprintIfReady() }, 180L)
                     },
                     onLaunchApp = { pkg ->
+                        drawerOpenState = false
                         recentPackagesState = prefs.recordLaunch(pkg)
                         repository.launchApp(pkg)
                     }
@@ -365,28 +468,311 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        try {
+            setIntent(intent)
+            syncSystemKeyguardState()
+            if (handleIncomingShortcutIntent(intent)) {
+                return
+            }
+            val isHomeGesture =
+                (intent.action == Intent.ACTION_MAIN && (
+                    intent.categories.isNullOrEmpty() ||
+                        intent.hasCategory(Intent.CATEGORY_HOME) ||
+                        intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                    )) ||
+                    intent.hasCategory(Intent.CATEGORY_HOME)
+            if (isHomeGesture) {
+                settingsPageState = null
+                drawerOpenState = false
+                homeResetSignal++
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        try {
+            if (hasFocus) {
+                syncSystemKeyguardState()
+                if (isLockedState && settingsState.lockScreenEnabled) {
+                    mainHandler.postDelayed({ triggerFingerprintIfReady() }, 120L)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        syncSystemKeyguardState()
         val prevLocation = locationPermissionGranted
-        refreshPermissionStates()
+        try {
+            refreshPermissionStates()
+        } catch (_: Throwable) {
+        }
+        try {
+            reloadAppsList()
+        } catch (_: Throwable) {
+        }
         if (notificationAccessGranted) {
-            NotificationStore.requestRebind(this)
+            try {
+                NotificationStore.requestRebind(this)
+            } catch (_: Throwable) {
+            }
         }
         if (!prevLocation && locationPermissionGranted) {
+            locationPermissionHint = null
             weatherRefreshKey++
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun configureShowWhenLocked() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        try {
+            if (requestCode == REQUEST_CODE_LOCATION) {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                locationPermissionGranted = granted || weatherRepository.hasLocationPermission()
+                if (locationPermissionGranted) {
+                    locationPermissionHint = null
+                    val updated = settingsState.copy(weatherCity = "")
+                    settingsState = updated
+                    prefs.saveSettings(updated)
+                    weatherRefreshKey++
+                } else {
+                    locationPermissionHint = "Android bloqueó el permiso de ubicación para Senda. Tocá abajo para activarlo en Ajustes."
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun requestWeatherLocationSafely() {
+        if (weatherRepository.hasLocationPermission()) {
+            locationPermissionGranted = true
+            locationPermissionHint = null
+            val updated = settingsState.copy(weatherCity = "")
+            settingsState = updated
+            prefs.saveSettings(updated)
+            weatherRefreshKey++
+            return
+        }
+        try {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+                REQUEST_CODE_LOCATION
             )
+        } catch (_: Throwable) {
+            locationPermissionHint = "No se pudo abrir el diálogo del sistema. Activá Ubicación desde Ajustes."
+        }
+    }
+
+    private fun reloadAppsList() {
+        try {
+            webShortcutsState = prefs.loadWebShortcuts()
+            appsState = repository.loadLaunchableApps(
+                pinnedPackages = pinnedState,
+                focusMode = settingsState.focusMode,
+                savedWebShortcuts = webShortcutsState
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleIncomingShortcutIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if (intent.action == "android.content.pm.action.CONFIRM_PIN_SHORTCUT") {
+            try {
+                val launcherApps = getSystemService(LauncherApps::class.java)
+                val request = launcherApps?.getPinItemRequest(intent)
+                if (request != null && request.isValid &&
+                    request.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT
+                ) {
+                    val sc = request.shortcutInfo
+                    request.accept()
+                    if (sc != null) {
+                        val scPkg = sc.`package` ?: return true
+                        val scId = sc.id ?: return true
+                        val idKey = "shortcut:$scPkg:$scId"
+                        val label = (sc.shortLabel ?: sc.longLabel ?: scPkg).toString().trim()
+                        if (label.isNotEmpty()) {
+                            prefs.saveWebShortcut(
+                                SavedWebShortcut(
+                                    idKey = idKey,
+                                    label = label,
+                                    shortcutPackage = scPkg,
+                                    shortcutId = scId
+                                )
+                            )
+                            reloadAppsList()
+                        }
+                    }
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+        } else if (intent.action == "com.android.launcher.action.INSTALL_SHORTCUT") {
+            try {
+                val label = intent.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)?.trim().orEmpty()
+                val scIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT)
+                }
+                if (label.isNotEmpty() && scIntent != null) {
+                    val uri = scIntent.toUri(Intent.URI_INTENT_SCHEME)
+                    val idKey = "webapp:${label.lowercase()}_${uri.hashCode()}"
+                    prefs.saveWebShortcut(SavedWebShortcut(idKey = idKey, label = label, launchUri = uri))
+                    reloadAppsList()
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return false
+    }
+
+    private fun isSystemKeyguardLocked(): Boolean {
+        return try {
+            val km = getSystemService(KeyguardManager::class.java)
+            km?.isKeyguardLocked == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isSystemKeyguardSecureAndLocked(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val km = getSystemService(KeyguardManager::class.java)
+                km != null && km.isKeyguardLocked && km.isKeyguardSecure
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun syncSystemKeyguardState() {
+        try {
+            val km = getSystemService(KeyguardManager::class.java)
+            val lockedNow = km?.isKeyguardLocked == true
+            if (lockedNow) {
+                sawSystemKeyguardLocked = true
+            } else if (isLockedState && sawSystemKeyguardLocked) {
+                sawSystemKeyguardLocked = false
+                unlockScreen()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun authenticateAndUnlock(onUnlocked: () -> Unit) {
+        syncSystemKeyguardState()
+        if (!isLockedState) {
+            onUnlocked()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val km = getSystemService(KeyguardManager::class.java)
+                if (km != null && km.isKeyguardLocked && km.isKeyguardSecure) {
+                    if (dismissKeyguardInFlight) return
+                    dismissKeyguardInFlight = true
+                    km.requestDismissKeyguard(
+                        this,
+                        object : KeyguardManager.KeyguardDismissCallback() {
+                            override fun onDismissSucceeded() {
+                                runOnUiThread {
+                                    dismissKeyguardInFlight = false
+                                    sawSystemKeyguardLocked = false
+                                    unlockScreen()
+                                    onUnlocked()
+                                }
+                            }
+
+                            override fun onDismissCancelled() {
+                                runOnUiThread {
+                                    dismissKeyguardInFlight = false
+                                    suppressAutoBiometricOnce = true
+                                    lockErrorHint = null
+                                }
+                            }
+
+                            override fun onDismissError() {
+                                runOnUiThread {
+                                    dismissKeyguardInFlight = false
+                                    lockErrorHint = "Toca el sensor lateral o desbloquea el sistema"
+                                }
+                            }
+                        }
+                    )
+                    return
+                }
+            } catch (_: Throwable) {
+                dismissKeyguardInFlight = false
+            }
+        }
+        if (settingsState.fingerprintUnlock && biometricAvailable) {
+            suppressAutoBiometricOnce = false
+            promptFingerprintUnlock {
+                unlockScreen()
+                onUnlocked()
+            }
+        } else {
+            unlockScreen()
+            onUnlocked()
+        }
+    }
+
+    private fun triggerFingerprintIfReady() {
+        try {
+            syncSystemKeyguardState()
+            if (!isLockedState || !settingsState.lockScreenEnabled) return
+            if (isSystemKeyguardSecureAndLocked()) return
+            val pm = getSystemService(PowerManager::class.java)
+            val interactive = pm?.isInteractive ?: true
+            if (
+                interactive &&
+                hasWindowFocus() &&
+                settingsState.fingerprintUnlock &&
+                biometricAvailable &&
+                !biometricPromptInFlight &&
+                !dismissKeyguardInFlight &&
+                !suppressAutoBiometricOnce
+            ) {
+                promptFingerprintUnlock { unlockScreen() }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureShowWhenLocked(locked: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(locked)
+            setTurnScreenOn(locked)
+        } else {
+            if (locked) {
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            } else {
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
         }
     }
 
@@ -399,26 +785,52 @@ class MainActivity : FragmentActivity() {
 
     private fun checkIsDefaultLauncher(): Boolean {
         return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleManager = getSystemService(RoleManager::class.java)
+                if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    return roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+                }
+            }
             val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
             val resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
             resolved?.activityInfo?.packageName == packageName
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
+    }
+
+    private fun requestDefaultHomeRole() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleManager = getSystemService(RoleManager::class.java)
+                if (roleManager != null &&
+                    roleManager.isRoleAvailable(RoleManager.ROLE_HOME) &&
+                    !roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+                ) {
+                    roleRequestLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                    return
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        openSettingsIntent(Settings.ACTION_HOME_SETTINGS)
     }
 
     private fun checkBiometricAvailable(): Boolean {
         return try {
             val manager = BiometricManager.from(this)
-            manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
-                BiometricManager.BIOMETRIC_SUCCESS
-        } catch (_: Exception) {
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Throwable) {
             false
         }
     }
 
     private fun promptFingerprintUnlock(onUnlocked: () -> Unit) {
+        if (biometricPromptInFlight) return
         try {
+            biometricPromptInFlight = true
             val executor = ContextCompat.getMainExecutor(this)
             val prompt = BiometricPrompt(
                 this,
@@ -426,17 +838,22 @@ class MainActivity : FragmentActivity() {
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         super.onAuthenticationSucceeded(result)
+                        biometricPromptInFlight = false
+                        activeBiometricPrompt = null
                         lockErrorHint = null
                         onUnlocked()
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         super.onAuthenticationError(errorCode, errString)
+                        biometricPromptInFlight = false
+                        activeBiometricPrompt = null
                         if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                             errorCode == BiometricPrompt.ERROR_USER_CANCELED
                         ) {
+                            suppressAutoBiometricOnce = true
                             lockErrorHint = null
-                        } else {
+                        } else if (errorCode != BiometricPrompt.ERROR_CANCELED) {
                             lockErrorHint = errString.toString()
                         }
                     }
@@ -447,21 +864,41 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             )
+            activeBiometricPrompt = prompt
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Senda Launcher")
-                .setSubtitle("Desbloquea con tu huella digital")
-                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .setSubtitle("Toca el sensor lateral o lector de huella")
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                )
+                .setConfirmationRequired(false)
                 .setNegativeButtonText("Cancelar")
                 .build()
             prompt.authenticate(info)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+            biometricPromptInFlight = false
+            activeBiometricPrompt = null
             unlockScreen()
         }
     }
 
     private fun unlockScreen() {
+        biometricPromptInFlight = false
+        dismissKeyguardInFlight = false
+        suppressAutoBiometricOnce = false
+        sawSystemKeyguardLocked = false
+        try {
+            activeBiometricPrompt?.cancelAuthentication()
+        } catch (_: Throwable) {
+        }
+        activeBiometricPrompt = null
         isLockedState = false
         lockErrorHint = null
+        try {
+            configureShowWhenLocked(false)
+        } catch (_: Throwable) {
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val km = getSystemService(KeyguardManager::class.java)
@@ -469,14 +906,14 @@ class MainActivity : FragmentActivity() {
                     km.requestDismissKeyguard(this, null)
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
     private fun openSettingsIntent(action: String) {
         try {
             startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             NotificationStore.openAppDetailsSettings(this)
         }
     }
@@ -496,7 +933,7 @@ class MainActivity : FragmentActivity() {
                     startActivity(intent)
                     return
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
         settingsPageState = "main"
@@ -509,19 +946,23 @@ class MainActivity : FragmentActivity() {
                 pi.send()
                 return
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         try {
             repository.launchApp(item.packageName)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            unregisterReceiver(systemReceiver)
-        } catch (_: Exception) {
+        mainHandler.removeCallbacksAndMessages(null)
+        if (receiversRegistered) {
+            try {
+                unregisterReceiver(systemReceiver)
+            } catch (_: Throwable) {
+            }
+            receiversRegistered = false
         }
     }
 }

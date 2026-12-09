@@ -34,7 +34,15 @@ export type IconStyleOption = 'adapted' | 'text-only' | 'original';
 
 export type WeatherSourceOption = 'auto' | 'ecmwf' | 'icon' | 'gfs' | 'metno';
 
-export type LockClockStyle = 'minimal' | 'editorial' | 'compact';
+export type LockClockStyle = 'iphone' | 'minimal' | 'editorial' | 'compact';
+
+export type DrawerTab = 'categories' | 'az' | 'cards';
+
+export interface CustomAppCard {
+  id: string;
+  title: string;
+  packageNames: string[];
+}
 
 export interface LauncherApp {
   id: string;
@@ -68,6 +76,8 @@ export interface LauncherConfig {
   iconStyle: IconStyleOption;
   dockCount: 0 | 3 | 4 | 5;
   dockPackageNames: string[];
+  drawerMode: DrawerTab;
+  customCards: CustomAppCard[];
   showRecents: boolean;
   showNotificationsPanel: boolean;
   showCategoryCounts: boolean;
@@ -77,6 +87,7 @@ export interface LauncherConfig {
   showGreeting: boolean;
   clock24h: boolean;
   showWeather: boolean;
+  weatherBesideClock: boolean;
   weatherCity: string;
   weatherUnit: 'C' | 'F';
   weatherSource: WeatherSourceOption;

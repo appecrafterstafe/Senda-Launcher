@@ -31,8 +31,10 @@ fun SettingsScreen(
     apps: List<InstalledApp>,
     pinnedPackages: Set<String>,
     dockApps: List<InstalledApp>,
+    webShortcuts: List<SavedWebShortcut>,
     notificationPermissionGranted: Boolean,
     locationPermissionGranted: Boolean,
+    locationPermissionHint: String? = null,
     isDefaultLauncher: Boolean,
     biometricAvailable: Boolean,
     initialPage: String = "main",
@@ -44,11 +46,16 @@ fun SettingsScreen(
     onOpenRestrictedSettings: () -> Unit,
     onOpenDefaultHomeSettings: () -> Unit,
     onOpenSecuritySettings: () -> Unit,
+    onAddWebShortcut: (String, String) -> Unit,
+    onRemoveWebShortcut: (String) -> Unit,
     onTestLock: () -> Unit,
     onClose: () -> Unit
 ) {
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    var pickerQuery by remember(page) { mutableStateOf("") }
     var cityInput by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
+    var webAppTitle by remember { mutableStateOf("") }
+    var webAppUrl by remember { mutableStateOf("") }
 
     val (bgColor, surfaceColor, fgColor, mutedColor) = when (settings.theme) {
         LauncherThemeMode.CLARO -> listOf(Color(0xFFF7F7F3), Color(0xFFFFFFFF), Color(0xFF18181B), Color(0xFF71717A))
@@ -105,10 +112,36 @@ fun SettingsScreen(
 
         HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 
+        val orderedApps = remember(apps, pinnedPackages) {
+            apps.sortedByDescending { pinnedPackages.contains(it.packageName) || it.isPinned }
+        }
+        val filteredPickerApps = remember(orderedApps, pickerQuery) {
+            val q = pickerQuery.trim()
+            if (q.isEmpty()) {
+                orderedApps
+            } else {
+                orderedApps.filter {
+                    it.label.contains(q, ignoreCase = true) ||
+                        it.category.labelEs.contains(q, ignoreCase = true) ||
+                        it.packageName.contains(q, ignoreCase = true)
+                }
+            }
+        }
+
         if (swapSlotIndex != null) {
             val currentPkg = dockApps.getOrNull(swapSlotIndex)?.packageName
-            LazyColumn(modifier = Modifier.weight(1f).padding(top = 8.dp)) {
-                items(apps, key = { "swap_${it.packageName}" }) { app ->
+            PickerSearchField(
+                value = pickerQuery,
+                onValueChange = { pickerQuery = it },
+                placeholder = "Buscar aplicación...",
+                fgColor = fgColor,
+                surfaceColor = surfaceColor,
+                mutedColor = mutedColor,
+                fontFamily = fontFamily,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
+                items(filteredPickerApps, key = { "swap_${it.packageName}" }) { app ->
                     val isCurrent = app.packageName == currentPkg
                     Row(
                         modifier = Modifier
@@ -135,8 +168,18 @@ fun SettingsScreen(
                 }
             }
         } else if (page == "weather_app") {
-            LazyColumn(modifier = Modifier.weight(1f).padding(top = 8.dp)) {
-                items(apps, key = { "wx_${it.packageName}" }) { app ->
+            PickerSearchField(
+                value = pickerQuery,
+                onValueChange = { pickerQuery = it },
+                placeholder = "Buscar aplicación...",
+                fgColor = fgColor,
+                surfaceColor = surfaceColor,
+                mutedColor = mutedColor,
+                fontFamily = fontFamily,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
+                items(filteredPickerApps, key = { "wx_${it.packageName}" }) { app ->
                     val isSelected = app.packageName == settings.weatherAppPackage
                     Row(
                         modifier = Modifier
@@ -166,34 +209,66 @@ fun SettingsScreen(
                 }
             }
         } else if (page == "pinned") {
-            LazyColumn(modifier = Modifier.weight(1f).padding(top = 8.dp)) {
-                items(apps, key = { it.packageName }) { app ->
-                    val isPinned = pinnedPackages.contains(app.packageName)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onTogglePinned(app.packageName) }
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = app.label, color = fgColor, fontSize = 16.sp, fontFamily = fontFamily)
-                            Text(text = app.category.labelEs, color = mutedColor, fontSize = 12.sp, fontFamily = fontFamily)
-                        }
+            PickerSearchField(
+                value = pickerQuery,
+                onValueChange = { pickerQuery = it },
+                placeholder = "Buscar aplicación para fijar...",
+                fgColor = fgColor,
+                surfaceColor = surfaceColor,
+                mutedColor = mutedColor,
+                fontFamily = fontFamily,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
+                if (filteredPickerApps.isEmpty()) {
+                    item(key = "pinned_empty") {
                         Text(
-                            text = if (isPinned) "Fijada" else "Fijar",
-                            color = if (isPinned) fgColor else mutedColor,
+                            text = "Sin coincidencias para \"$pickerQuery\"",
+                            color = mutedColor,
                             fontSize = 13.sp,
-                            fontWeight = if (isPinned) FontWeight.SemiBold else FontWeight.Normal,
-                            fontFamily = fontFamily
+                            fontFamily = fontFamily,
+                            modifier = Modifier.padding(vertical = 20.dp)
                         )
+                    }
+                } else {
+                    items(filteredPickerApps, key = { it.packageName }) { app ->
+                        val isPinned = pinnedPackages.contains(app.packageName)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePinned(app.packageName) }
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = app.label, color = fgColor, fontSize = 16.sp, fontFamily = fontFamily)
+                                Text(text = app.category.labelEs, color = mutedColor, fontSize = 12.sp, fontFamily = fontFamily)
+                            }
+                            Text(
+                                text = if (isPinned) "Fijada" else "Fijar",
+                                color = if (isPinned) fgColor else mutedColor,
+                                fontSize = 13.sp,
+                                fontWeight = if (isPinned) FontWeight.SemiBold else FontWeight.Normal,
+                                fontFamily = fontFamily
+                            )
+                        }
                     }
                 }
             }
         } else if (page == "dock") {
-            LazyColumn(modifier = Modifier.weight(1f).padding(top = 8.dp)) {
-                items(apps, key = { it.packageName }) { app ->
+            PickerSearchField(
+                value = pickerQuery,
+                onValueChange = { pickerQuery = it },
+                placeholder = "Buscar aplicación...",
+                fgColor = fgColor,
+                surfaceColor = surfaceColor,
+                mutedColor = mutedColor,
+                fontFamily = fontFamily,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
+                items(filteredPickerApps, key = { it.packageName }) { app ->
                     val inDock = settings.dockPackages.contains(app.packageName)
                     Row(
                         modifier = Modifier
@@ -342,6 +417,31 @@ fun SettingsScreen(
                     fontFamily = fontFamily,
                     onClick = onRequestWeatherGps
                 )
+                if (!locationPermissionGranted && !locationPermissionHint.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(surfaceColor, RoundedCornerShape(10.dp))
+                            .border(1.dp, mutedColor.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenRestrictedSettings)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = locationPermissionHint,
+                            color = mutedColor,
+                            fontSize = 12.sp,
+                            fontFamily = fontFamily
+                        )
+                        Text(
+                            text = "Abrir ajustes de la app → Permisos → Ubicación",
+                            color = fgColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = fontFamily
+                        )
+                    }
+                }
                 SettingsActionRow(
                     title = "Sector de notificaciones en pantalla",
                     value = if (settings.showNotificationsPanel) "Visible" else "Oculto",
@@ -385,6 +485,16 @@ fun SettingsScreen(
 
                 if (settings.showWeather) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsActionRow(
+                            title = "Icono de clima grande junto al reloj",
+                            value = if (settings.weatherBesideClock) "Activado" else "Desactivado",
+                            fgColor = fgColor,
+                            mutedColor = mutedColor,
+                            fontFamily = fontFamily,
+                            onClick = {
+                                onUpdateSettings(settings.copy(weatherBesideClock = !settings.weatherBesideClock))
+                            }
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -516,6 +626,114 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
 
+                OptionSectionTitle("Apps web / instaladas desde el navegador", mutedColor, fontFamily)
+                Text(
+                    text = "Senda acepta accesos directos enviados desde el navegador al agregar a pantalla de inicio, o puedes añadir cualquier enlace web aquí:",
+                    color = mutedColor,
+                    fontSize = 12.sp,
+                    fontFamily = fontFamily
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(surfaceColor, RoundedCornerShape(10.dp))
+                            .border(1.dp, mutedColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (webAppTitle.isEmpty()) {
+                            Text(
+                                text = "Nombre (ej. Vino, YouTube Music)",
+                                color = mutedColor,
+                                fontSize = 13.sp,
+                                fontFamily = fontFamily
+                            )
+                        }
+                        BasicTextField(
+                            value = webAppTitle,
+                            onValueChange = { webAppTitle = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = fgColor, fontSize = 13.sp, fontFamily = fontFamily),
+                            cursorBrush = SolidColor(fgColor),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(surfaceColor, RoundedCornerShape(10.dp))
+                                .border(1.dp, mutedColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            if (webAppUrl.isEmpty()) {
+                                Text(
+                                    text = "URL (ej. https://...)",
+                                    color = mutedColor,
+                                    fontSize = 13.sp,
+                                    fontFamily = fontFamily
+                                )
+                            }
+                            BasicTextField(
+                                value = webAppUrl,
+                                onValueChange = { webAppUrl = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = fgColor, fontSize = 13.sp, fontFamily = fontFamily),
+                                cursorBrush = SolidColor(fgColor),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        ChoiceChip(
+                            label = "Agregar",
+                            selected = webAppTitle.isNotBlank() && webAppUrl.isNotBlank(),
+                            fgColor = fgColor,
+                            surfaceColor = surfaceColor,
+                            mutedColor = mutedColor,
+                            fontFamily = fontFamily,
+                            onClick = {
+                                if (webAppTitle.isNotBlank() && webAppUrl.isNotBlank()) {
+                                    onAddWebShortcut(webAppTitle.trim(), webAppUrl.trim())
+                                    webAppTitle = ""
+                                    webAppUrl = ""
+                                }
+                            }
+                        )
+                    }
+
+                    webShortcuts.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(surfaceColor, RoundedCornerShape(10.dp))
+                                .border(1.dp, mutedColor.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = item.label, color = fgColor, fontSize = 13.sp, fontFamily = fontFamily)
+                                val sub = item.launchUri ?: item.shortcutPackage ?: "Acceso directo"
+                                Text(text = sub, color = mutedColor, fontSize = 11.sp, fontFamily = fontFamily, maxLines = 1)
+                            }
+                            Text(
+                                text = "Quitar",
+                                color = mutedColor,
+                                fontSize = 12.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier
+                                    .clickable { onRemoveWebShortcut(item.idKey) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = mutedColor.copy(alpha = 0.2f))
+
                 OptionSectionTitle("Pantalla de bloqueo y huella", mutedColor, fontFamily)
                 SettingsActionRow(
                     title = "Pantalla de bloqueo de Senda",
@@ -526,6 +744,22 @@ fun SettingsScreen(
                     onClick = { onUpdateSettings(settings.copy(lockScreenEnabled = !settings.lockScreenEnabled)) }
                 )
                 if (settings.lockScreenEnabled) {
+                    OptionSectionTitle("Estilo del reloj de bloqueo", mutedColor, fontFamily)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LockClockStyleMode.entries.forEach { style ->
+                            ChoiceChip(
+                                label = style.labelEs,
+                                selected = settings.lockClockStyle == style,
+                                fgColor = fgColor,
+                                surfaceColor = surfaceColor,
+                                mutedColor = mutedColor,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onUpdateSettings(settings.copy(lockClockStyle = style)) }
+                            )
+                        }
+                    }
+
                     SettingsActionRow(
                         title = "Desbloqueo por huella",
                         value = if (!biometricAvailable) {
@@ -621,5 +855,56 @@ private fun SettingsActionRow(
     ) {
         Text(text = title, color = fgColor, fontSize = 15.sp, fontFamily = fontFamily, modifier = Modifier.weight(1f))
         Text(text = value, color = mutedColor, fontSize = 13.sp, fontFamily = fontFamily)
+    }
+}
+
+@Composable
+private fun PickerSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    fgColor: Color,
+    surfaceColor: Color,
+    mutedColor: Color,
+    fontFamily: FontFamily,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(surfaceColor, RoundedCornerShape(12.dp))
+            .border(1.dp, mutedColor.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = mutedColor,
+                    fontSize = 14.sp,
+                    fontFamily = fontFamily
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = fgColor, fontSize = 14.sp, fontFamily = fontFamily),
+                cursorBrush = SolidColor(fgColor),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (value.isNotEmpty()) {
+            Text(
+                text = "×",
+                color = mutedColor,
+                fontSize = 18.sp,
+                modifier = Modifier
+                    .clickable { onValueChange("") }
+                    .padding(start = 10.dp)
+            )
+        }
     }
 }

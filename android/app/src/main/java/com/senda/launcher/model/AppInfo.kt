@@ -30,11 +30,18 @@ enum class FontScaleMode(val labelEs: String, val itemSp: Int, val categorySp: I
     EXTRA("Extra", 28, 32)
 }
 
-enum class ClockScaleMode(val labelEs: String, val homeSp: Int, val lockSp: Int) {
-    CHICO("Chico", 32, 46),
-    MEDIANO("Mediano", 44, 60),
-    GRANDE("Grande", 58, 76),
-    EXTRA("Giga", 72, 92)
+enum class ClockScaleMode(val labelEs: String, val homeSp: Int, val lockSp: Int, val iphoneLockSp: Int) {
+    CHICO("Chico", 32, 46, 68),
+    MEDIANO("Mediano", 44, 60, 84),
+    GRANDE("Grande", 58, 76, 98),
+    EXTRA("Giga", 72, 92, 112)
+}
+
+enum class LockClockStyleMode(val labelEs: String) {
+    IPHONE("iPhone"),
+    MINIMAL("Minimal"),
+    EDITORIAL("Editorial"),
+    COMPACTO("Compacto")
 }
 
 enum class IconStyleMode(val labelEs: String) {
@@ -51,20 +58,49 @@ enum class WeatherSourceMode(val labelEs: String, val apiModel: String?) {
     MET_NO("MET Norway", "metno_seamless")
 }
 
+enum class DrawerViewMode(val labelEs: String) {
+    CATEGORIES("Categorías"),
+    ALPHABETICAL("A–Z"),
+    CARDS("Tarjetas")
+}
+
+data class CustomAppCard(
+    val id: String,
+    val title: String,
+    val packageNames: List<String>
+)
+
 data class InstalledApp(
     val label: String,
     val packageName: String,
     val category: AppCategory,
     val matchReason: String,
     val isPinned: Boolean = false,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val shortcutPackage: String? = null,
+    val shortcutId: String? = null,
+    val launchUri: String? = null
+)
+
+data class SavedWebShortcut(
+    val idKey: String,
+    val label: String,
+    val shortcutPackage: String? = null,
+    val shortcutId: String? = null,
+    val launchUri: String? = null
 )
 
 data class WeatherInfo(
     val tempCelsius: Int,
     val condition: String,
     val city: String,
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val feelsLikeCelsius: Int? = null,
+    val humidityPercent: Int? = null,
+    val windKmh: Int? = null,
+    val pressureHpa: Int? = null,
+    val tempMinCelsius: Int? = null,
+    val tempMaxCelsius: Int? = null
 )
 
 data class AppNotificationItem(
@@ -84,12 +120,16 @@ data class LauncherSettings(
     val iconStyle: IconStyleMode = IconStyleMode.ADAPTADO,
     val dockCount: Int = 4,
     val dockPackages: List<String> = emptyList(),
+    val drawerMode: DrawerViewMode = DrawerViewMode.CATEGORIES,
+    val customCards: List<CustomAppCard> = emptyList(),
     val showRecents: Boolean = true,
     val showNotificationsPanel: Boolean = true,
     val focusMode: Boolean = false,
     val lockScreenEnabled: Boolean = true,
     val fingerprintUnlock: Boolean = true,
+    val lockClockStyle: LockClockStyleMode = LockClockStyleMode.IPHONE,
     val showWeather: Boolean = true,
+    val weatherBesideClock: Boolean = false,
     val weatherCity: String = "",
     val weatherFahrenheit: Boolean = false,
     val weatherSource: WeatherSourceMode = WeatherSourceMode.AUTO,

@@ -84,13 +84,13 @@ class SendaNotificationListener : NotificationListenerService() {
                 val appLabel = try {
                     val info = pm.getApplicationInfo(pkg, 0)
                     pm.getApplicationLabel(info).toString()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     pkg.substringAfterLast('.')
                 }
 
                 list.add(
                     AppNotificationItem(
-                        key = sbn.key,
+                        key = sbn.key ?: "${pkg}_${sbn.postTime}",
                         packageName = pkg,
                         appLabel = appLabel,
                         title = title.ifEmpty { appLabel },
@@ -107,7 +107,7 @@ class SendaNotificationListener : NotificationListenerService() {
                 .take(12)
 
             NotificationStore.update(sorted, extractedWeather)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 }

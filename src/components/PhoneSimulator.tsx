@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Battery,
   BookOpen,
   Camera,
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cloud,
   CloudDrizzle,
   CloudFog,
@@ -14,13 +17,18 @@ import {
   CloudRain,
   CloudSun,
   Fingerprint,
+  Grid,
+  Home,
   Lock,
   Phone,
   Pin,
+  Plus,
+  RotateCw,
   Search,
   Settings,
   Snowflake,
   Sun,
+  Trash2,
   Unlock,
   Wifi,
   Wind,
@@ -29,11 +37,14 @@ import {
 import type {
   AppCategory,
   ClockScaleOption,
+  CustomAppCard,
+  DrawerTab,
   FontScaleOption,
   IconStyleOption,
   LauncherApp,
   LauncherConfig,
   LauncherTheme,
+  LockClockStyle,
 } from '../types/launcher';
 import { ALL_CATEGORIES } from '../utils/categorizer';
 import { AppIconGlyph } from './AppIconGlyph';
@@ -99,6 +110,12 @@ interface WeatherSnapshot {
   tempC: number;
   condition: string;
   city: string;
+  feelsLikeC?: number;
+  humidity?: number;
+  windKmh?: number;
+  pressureHpa?: number;
+  tempMinC?: number;
+  tempMaxC?: number;
 }
 
 interface SimNotification {
@@ -150,21 +167,85 @@ export function PhoneSimulator({
 }: PhoneSimulatorProps) {
   const [now, setNow] = useState(() => new Date());
   const [query, setQuery] = useState('');
-  const [drawerMode, setDrawerMode] = useState<'categories' | 'az'>('categories');
-  const [expandedCategory, setExpandedCategory] = useState<AppCategory | null>('Comunicación');
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [expandedCategory, setExpandedCategory] = useState<AppCategory | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | 'new' | null>(null);
+  const [cardTitleDraft, setCardTitleDraft] = useState('');
+  const [cardAppsDraft, setCardAppsDraft] = useState<string[]>([]);
+  const [cardSearchQuery, setCardSearchQuery] = useState('');
   const [launchedToast, setLaunchedToast] = useState<LauncherApp | null>(null);
   const [lockNoticeToast, setLockNoticeToast] = useState<string | null>(null);
   const [showAllLockNotifs, setShowAllLockNotifs] = useState(false);
   const [phoneSubView, setPhoneSubView] = useState<'home' | 'settings' | 'edit-pinned' | 'edit-dock' | 'swap-dock' | 'pick-weather-app'>('home');
   const [dockSlotToSwap, setDockSlotToSwap] = useState<number | null>(null);
+
+  const drawerTab: DrawerTab = config.drawerMode ?? 'categories';
+  const setDrawerTab = (nextMode: DrawerTab) => {
+    setEditingCardId(null);
+    setCardSearchQuery('');
+    onChangeConfig({ ...config, drawerMode: nextMode });
+  };
   const [notifications, setNotifications] = useState<SimNotification[]>(INITIAL_NOTIFICATIONS);
   const [weather, setWeather] = useState<WeatherSnapshot>({
     tempC: 21,
     condition: 'Despejado',
-    city: config.weatherCity.trim() || 'Buenos Aires',
+    city: (config.weatherCity ?? '').trim() || 'Buenos Aires',
+    feelsLikeC: 21,
+    humidity: 54,
+    windKmh: 12,
+    pressureHpa: 1015,
+    tempMinC: 16,
+    tempMaxC: 25,
   });
+  const [isLandscape, setIsLandscape] = useState(false);
+  const [homeDragUpPx, setHomeDragUpPx] = useState(0);
+  const [draggingDockIdx, setDraggingDockIdx] = useState<number | null>(null);
+  const [dockDragOffsetX, setDockDragOffsetX] = useState(0);
+  const dockGridRef = useRef<HTMLDivElement | null>(null);
   const dockHoldTimerRef = useRef<number | null>(null);
   const dockLongPressedRef = useRef(false);
+  const dockDidDragRef = useRef(false);
+  const dockAppsRef = useRef<LauncherApp[]>([]);
+  const configRef = useRef(config);
+  const homeScrollRef = useRef<HTMLDivElement | null>(null);
+  const homeSwipeStartYRef = useRef<number | null>(null);
+  const homeDidSwipeRef = useRef(false);
+  const drawerScrollRef = useRef<HTMLDivElement | null>(null);
+  const drawerSwipeStartYRef = useRef<number | null>(null);
+  const drawerDidSwipeRef = useRef(false);
+  const lockSwipeStartYRef = useRef<number | null>(null);
+  const pillSwipeStartYRef = useRef<number | null>(null);
+
+  const LONG_SWIPE_OPEN_PX = 88;
+  configRef.current = config;
+
+  const handleHomeGesture = () => {
+    if (isLocked) return;
+    setPhoneSubView('home');
+    setDockSlotToSwap(null);
+    setIsDrawerOpen(false);
+    setQuery('');
+    setPickerQuery('');
+    setEditingCardId(null);
+    setCardSearchQuery('');
+    setExpandedCategory(null);
+    setHomeDragUpPx(0);
+    if (homeScrollRef.current) {
+      homeScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  useEffect(() => {
+    setPickerQuery('');
+  }, [phoneSubView]);
+
+  useEffect(() => {
+    if (!isDrawerOpen) {
+      setEditingCardId(null);
+      setCardSearchQuery('');
+    }
+  }, [isDrawerOpen]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 15000);
@@ -210,21 +291,53 @@ export function PhoneSimulator({
         const resolvedCity = typeof first?.name === 'string' ? first.name : cityQuery;
 
         let wxRes = await fetch(
-          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto${modelParam}`
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,surface_pressure&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto${modelParam}`
         );
         if (!wxRes.ok && modelParam) {
           wxRes = await fetch(
-            `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`
+            `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,surface_pressure&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`
           );
         }
         const wxJson = await wxRes.json();
-        const tempC = Math.round(Number(wxJson?.current?.temperature_2m ?? 21));
-        const code = Number(wxJson?.current?.weather_code ?? 0);
+        const cur = wxJson?.current;
+        const daily = wxJson?.daily;
+        const tempC = Math.round(Number(cur?.temperature_2m ?? 21));
+        const code = Number(cur?.weather_code ?? 0);
+        const feelsLikeC =
+          typeof cur?.apparent_temperature === 'number'
+            ? Math.round(cur.apparent_temperature)
+            : undefined;
+        const humidity =
+          typeof cur?.relative_humidity_2m === 'number'
+            ? Math.round(cur.relative_humidity_2m)
+            : undefined;
+        const windKmh =
+          typeof cur?.wind_speed_10m === 'number'
+            ? Math.round(cur.wind_speed_10m)
+            : undefined;
+        const pressureHpa =
+          typeof cur?.surface_pressure === 'number'
+            ? Math.round(cur.surface_pressure)
+            : undefined;
+        const tempMinC =
+          typeof daily?.temperature_2m_min?.[0] === 'number'
+            ? Math.round(daily.temperature_2m_min[0])
+            : undefined;
+        const tempMaxC =
+          typeof daily?.temperature_2m_max?.[0] === 'number'
+            ? Math.round(daily.temperature_2m_max[0])
+            : undefined;
         if (!cancelled) {
           setWeather({
             tempC,
             condition: mapWmoWeatherEs(code),
             city: resolvedCity,
+            feelsLikeC,
+            humidity,
+            windKmh,
+            pressureHpa,
+            tempMinC,
+            tempMaxC,
           });
         }
       } catch {
@@ -274,6 +387,7 @@ export function PhoneSimulator({
         );
       })
       .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         if (config.autoSortByUsage && b.launchCount !== a.launchCount) {
           return b.launchCount - a.launchCount;
         }
@@ -297,7 +411,7 @@ export function PhoneSimulator({
     if (config.dockCount === 0) return [];
     const byPkg = new Map(visibleApps.map((a) => [a.packageName, a]));
     const selected: LauncherApp[] = [];
-    for (const pkg of config.dockPackageNames) {
+    for (const pkg of config.dockPackageNames ?? []) {
       const found = byPkg.get(pkg);
       if (found && !selected.some((s) => s.id === found.id)) {
         selected.push(found);
@@ -318,6 +432,8 @@ export function PhoneSimulator({
     return selected.slice(0, config.dockCount);
   }, [config.dockCount, config.dockPackageNames, visibleApps, pinnedApps]);
 
+  dockAppsRef.current = dockApps;
+
   const groupedByCategory = useMemo(() => {
     const map = new Map<AppCategory, LauncherApp[]>();
     for (const cat of ALL_CATEGORIES) {
@@ -328,6 +444,90 @@ export function PhoneSimulator({
     }
     return Array.from(map.entries());
   }, [visibleApps]);
+
+  const pickerFilteredApps = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    return apps
+      .filter((a) => {
+        if (a.hidden) return false;
+        if (!q) return true;
+        return (
+          a.name.toLowerCase().includes(q) ||
+          a.category.toLowerCase().includes(q) ||
+          a.packageName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : a.name.localeCompare(b.name, 'es')
+      );
+  }, [apps, pickerQuery]);
+
+  const cardPickerApps = useMemo(() => {
+    const q = cardSearchQuery.trim().toLowerCase();
+    const selectedSet = new Set(cardAppsDraft);
+    return apps
+      .filter((a) => {
+        if (a.hidden) return false;
+        if (!q) return true;
+        return (
+          a.name.toLowerCase().includes(q) ||
+          a.category.toLowerCase().includes(q) ||
+          a.packageName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aSel = selectedSet.has(a.packageName);
+        const bSel = selectedSet.has(b.packageName);
+        if (aSel !== bSel) return aSel ? -1 : 1;
+        return a.name.localeCompare(b.name, 'es');
+      });
+  }, [apps, cardSearchQuery, cardAppsDraft]);
+
+  const openNewCardEditor = () => {
+    setEditingCardId('new');
+    setCardTitleDraft('');
+    setCardAppsDraft([]);
+    setCardSearchQuery('');
+  };
+
+  const openEditCardEditor = (card: CustomAppCard) => {
+    setEditingCardId(card.id);
+    setCardTitleDraft(card.title);
+    setCardAppsDraft([...card.packageNames]);
+    setCardSearchQuery('');
+  };
+
+  const saveCardDraft = () => {
+    const cleanTitle = cardTitleDraft.trim() || `Tarjeta ${(config.customCards ?? []).length + 1}`;
+    const existing = config.customCards ?? [];
+    const nextCards: CustomAppCard[] =
+      editingCardId === 'new'
+        ? [...existing, { id: `card-${Date.now()}`, title: cleanTitle, packageNames: cardAppsDraft }]
+        : existing.map((c) =>
+            c.id === editingCardId ? { ...c, title: cleanTitle, packageNames: cardAppsDraft } : c
+          );
+    onChangeConfig({ ...config, customCards: nextCards });
+    setEditingCardId(null);
+    setCardSearchQuery('');
+  };
+
+  const deleteCardById = (cardId: string) => {
+    const nextCards = (config.customCards ?? []).filter((c) => c.id !== cardId);
+    onChangeConfig({ ...config, customCards: nextCards });
+    setEditingCardId(null);
+    setCardSearchQuery('');
+  };
+
+  const moveCardById = (cardId: string, delta: -1 | 1) => {
+    const existing = [...(config.customCards ?? [])];
+    const idx = existing.findIndex((c) => c.id === cardId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= existing.length) return;
+    const tmp = existing[idx];
+    existing[idx] = existing[targetIdx];
+    existing[targetIdx] = tmp;
+    onChangeConfig({ ...config, customCards: existing });
+  };
 
   const isEReader = config.theme === 'ereader';
 
@@ -345,17 +545,34 @@ export function PhoneSimulator({
   }, [config.fontScale]);
 
   const clockMetrics = useMemo(() => {
+    const is12h = !config.clock24h;
     switch (config.clockScale ?? 'medium') {
       case 'small':
-        return { home: 'text-[28px]', lock: 'text-[44px]' };
+        return {
+          home: 'text-[28px]',
+          lock: 'text-[44px]',
+          iphoneLock: is12h ? 'text-[46px]' : 'text-[64px]',
+        };
       case 'medium':
-        return { home: 'text-[38px]', lock: 'text-[58px]' };
+        return {
+          home: 'text-[38px]',
+          lock: 'text-[58px]',
+          iphoneLock: is12h ? 'text-[56px]' : 'text-[80px]',
+        };
       case 'large':
-        return { home: 'text-[48px]', lock: 'text-[72px]' };
+        return {
+          home: 'text-[48px]',
+          lock: 'text-[72px]',
+          iphoneLock: is12h ? 'text-[64px]' : 'text-[92px]',
+        };
       case 'xlarge':
-        return { home: 'text-[58px]', lock: 'text-[84px]' };
+        return {
+          home: 'text-[58px]',
+          lock: 'text-[84px]',
+          iphoneLock: is12h ? 'text-[70px]' : 'text-[102px]',
+        };
     }
-  }, [config.clockScale]);
+  }, [config.clockScale, config.clock24h]);
 
   const themeClasses = useMemo(() => {
     if (config.theme === 'ereader') {
@@ -502,13 +719,14 @@ export function PhoneSimulator({
   };
 
   const toggleDockPackage = (pkg: string) => {
-    const exists = config.dockPackageNames.includes(pkg);
+    const currentDock = config.dockPackageNames ?? [];
+    const exists = currentDock.includes(pkg);
     let next: string[];
     if (exists) {
-      next = config.dockPackageNames.filter((p) => p !== pkg);
+      next = currentDock.filter((p) => p !== pkg);
     } else {
       const limit = config.dockCount === 0 ? 4 : config.dockCount;
-      next = [...config.dockPackageNames, pkg].slice(-limit);
+      next = [...currentDock, pkg].slice(-limit);
     }
     onChangeConfig({ ...config, dockPackageNames: next });
   };
@@ -531,33 +749,178 @@ export function PhoneSimulator({
     setPhoneSubView('home');
   };
 
+  const formatTemp = (celsius: number) =>
+    config.weatherUnit === 'F' ? Math.round((celsius * 9) / 5 + 32) : celsius;
+
   const formatWeatherText = () => {
-    const value =
-      config.weatherUnit === 'F'
-        ? Math.round((weather.tempC * 9) / 5 + 32)
-        : weather.tempC;
-    return `${value}°${config.weatherUnit} · ${weather.condition} · ${weather.city}`;
+    return `${formatTemp(weather.tempC)}°${config.weatherUnit} · ${weather.condition} · ${weather.city}`;
+  };
+
+  const openWeatherTarget = () => {
+    const weatherApp = apps.find((a) => a.packageName === config.weatherAppPackage);
+    if (weatherApp) {
+      handleOpenApp(weatherApp);
+    } else {
+      setPhoneSubView('settings');
+    }
+  };
+
+  const startDockPointerInteraction = (
+    initialIdx: number,
+    downEvent: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (downEvent.button !== 0 && downEvent.pointerType === 'mouse') return;
+    dockLongPressedRef.current = false;
+    dockDidDragRef.current = false;
+    if (dockHoldTimerRef.current) {
+      window.clearTimeout(dockHoldTimerRef.current);
+      dockHoldTimerRef.current = null;
+    }
+
+    let currentIdx = initialIdx;
+    const startX = downEvent.clientX;
+    let anchorX = downEvent.clientX;
+    let dragging = false;
+    let didSwap = false;
+
+    dockHoldTimerRef.current = window.setTimeout(() => {
+      if (!dragging && !dockDidDragRef.current) {
+        dockLongPressedRef.current = true;
+        setDockSlotToSwap(currentIdx);
+        setPhoneSubView('swap-dock');
+      }
+    }, 450);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const dxFromStart = moveEvent.clientX - startX;
+      if (!dragging && Math.abs(dxFromStart) > 8) {
+        dragging = true;
+        dockDidDragRef.current = true;
+        if (dockHoldTimerRef.current) {
+          window.clearTimeout(dockHoldTimerRef.current);
+          dockHoldTimerRef.current = null;
+        }
+        setDraggingDockIdx(currentIdx);
+      }
+
+      if (!dragging) return;
+
+      const currentDock = dockAppsRef.current;
+      const count = currentDock.length;
+      if (count <= 1) return;
+      const gridWidth = dockGridRef.current?.getBoundingClientRect().width ?? 240;
+      const slotW = Math.max(44, gridWidth / count);
+      let offset = moveEvent.clientX - anchorX;
+
+      if (offset > slotW * 0.48 && currentIdx < count - 1) {
+        const order = currentDock.map((a) => a.packageName);
+        const tmp = order[currentIdx];
+        order[currentIdx] = order[currentIdx + 1];
+        order[currentIdx + 1] = tmp;
+        currentIdx += 1;
+        anchorX += slotW;
+        offset = moveEvent.clientX - anchorX;
+        didSwap = true;
+        setDraggingDockIdx(currentIdx);
+        onChangeConfig({ ...configRef.current, dockPackageNames: order });
+      } else if (offset < -slotW * 0.48 && currentIdx > 0) {
+        const order = currentDock.map((a) => a.packageName);
+        const tmp = order[currentIdx];
+        order[currentIdx] = order[currentIdx - 1];
+        order[currentIdx - 1] = tmp;
+        currentIdx -= 1;
+        anchorX -= slotW;
+        offset = moveEvent.clientX - anchorX;
+        didSwap = true;
+        setDraggingDockIdx(currentIdx);
+        onChangeConfig({ ...configRef.current, dockPackageNames: order });
+      }
+
+      const maxLeft = -currentIdx * slotW;
+      const maxRight = (count - 1 - currentIdx) * slotW;
+      setDockDragOffsetX(Math.max(maxLeft, Math.min(maxRight, offset)));
+    };
+
+    const cleanup = () => {
+      if (dockHoldTimerRef.current) {
+        window.clearTimeout(dockHoldTimerRef.current);
+        dockHoldTimerRef.current = null;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      setDraggingDockIdx(null);
+      setDockDragOffsetX(0);
+      if (dragging || didSwap) {
+        window.setTimeout(() => {
+          dockDidDragRef.current = false;
+        }, 60);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const warmthOpacity = isEReader ? (config.readingWarmth / 100) * 0.24 : 0;
 
   return (
     <div className="flex flex-col items-center gap-3 select-none">
-      {/* Realistic minimalist Android chassis */}
-      <div className="relative w-[344px] sm:w-[364px] h-[712px] rounded-[44px] p-[11px] bg-zinc-900 shadow-2xl border border-zinc-800">
-        {/* Interactive Hardware Power Button (locks / wakes phone) */}
+      {/* Realistic minimalist Android chassis (supports Portrait & Landscape Desk Station) */}
+      <div
+        className={`relative p-[11px] bg-zinc-900 shadow-2xl border border-zinc-800 transition-all duration-300 ${
+          isLandscape
+            ? 'w-full max-w-[650px] h-[344px] sm:h-[364px] rounded-[40px]'
+            : 'w-[344px] sm:w-[364px] h-[712px] rounded-[44px]'
+        }`}
+      >
+        {/* Interactive Hardware Power / Side Fingerprint Sensor Button */}
         <button
           type="button"
           onClick={onToggleLock}
-          title={isLocked ? 'Despertar / Desbloquear' : 'Botón de encendido (Bloquear)'}
-          aria-label={isLocked ? 'Desbloquear pantalla' : 'Bloquear pantalla'}
-          className="absolute -right-[4px] top-28 w-[4px] h-14 bg-zinc-600 hover:bg-zinc-400 rounded-r cursor-pointer transition-colors"
+          title={
+            isLocked
+              ? config.fingerprintUnlock
+                ? 'Sensor lateral de huella (Desbloquear)'
+                : 'Botón de encendido (Desbloquear)'
+              : 'Botón de encendido (Bloquear)'
+          }
+          aria-label={
+            isLocked
+              ? config.fingerprintUnlock
+                ? 'Desbloquear con sensor lateral de huella'
+                : 'Desbloquear pantalla'
+              : 'Bloquear pantalla'
+          }
+          className={`absolute cursor-pointer transition-all ${
+            isLandscape
+              ? '-top-[5px] right-28 h-[5px] w-16 rounded-t'
+              : '-right-[5px] top-28 w-[5px] h-16 rounded-r'
+          } ${
+            isLocked && config.fingerprintUnlock
+              ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)] hover:bg-emerald-300'
+              : 'bg-zinc-600 hover:bg-zinc-400'
+          }`}
         />
-        <div className="absolute -right-[3px] top-48 w-[3px] h-10 bg-zinc-700 rounded-r" />
+        {isLocked && config.fingerprintUnlock && !isLandscape && (
+          <div className="pointer-events-none absolute -right-24 top-31 hidden sm:flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shadow-xs whitespace-nowrap">
+            <span>← Sensor lateral</span>
+          </div>
+        )}
+        <div
+          className={`absolute bg-zinc-700 ${
+            isLandscape
+              ? '-top-[3px] right-48 h-[3px] w-10 rounded-t'
+              : '-right-[3px] top-48 w-[3px] h-10 rounded-r'
+          }`}
+        />
 
         {/* Screen viewport */}
         <div
-          className={`relative w-full h-full rounded-[34px] overflow-hidden flex flex-col ${
+          className={`relative w-full h-full overflow-hidden flex flex-col ${
+            isLandscape ? 'rounded-[30px]' : 'rounded-[34px]'
+          } ${
             isEReader ? 'transition-none' : 'transition-colors duration-200'
           } ${themeClasses.shell}`}
         >
@@ -589,43 +952,105 @@ export function PhoneSimulator({
 
           {isLocked ? (
             /* Interactive Minimalist Lock Screen */
-            <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-3 px-6 pt-5 pb-5">
+            <div
+              onPointerDown={(e) => {
+                lockSwipeStartYRef.current = e.clientY;
+              }}
+              onPointerUp={(e) => {
+                if (lockSwipeStartYRef.current !== null) {
+                  const dy = lockSwipeStartYRef.current - e.clientY;
+                  lockSwipeStartYRef.current = null;
+                  if (dy >= 64) {
+                    onToggleLock();
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                lockSwipeStartYRef.current = null;
+              }}
+              className={`relative z-10 flex-1 min-h-0 flex px-6 ${
+                isLandscape
+                  ? 'flex-row items-center gap-6 pt-1 pb-2'
+                  : 'flex-col justify-between gap-3 pt-5 pb-5'
+              }`}
+            >
               <div
-                className={`shrink-0 ${
+                className={`${isLandscape ? 'w-[44%] shrink-0' : 'shrink-0'} ${
                   config.lockClockStyle === 'compact'
                     ? 'text-left space-y-1.5'
-                    : 'text-center space-y-1.5'
+                    : 'text-center space-y-1'
                 }`}
               >
-                <div className={`inline-flex items-center gap-1.5 text-[11px] ${themeClasses.muted}`}>
-                  <Lock className="w-3 h-3" />
-                  <span>Bloqueado</span>
-                </div>
+                {config.lockClockStyle === 'iphone' ? (
+                  <>
+                    <div
+                      className={`inline-flex flex-wrap items-center justify-center gap-1.5 text-[13px] font-medium ${themeClasses.muted}`}
+                    >
+                      <Lock className="w-3 h-3 shrink-0 opacity-80" />
+                      <span>
+                        {dateString}
+                        {isEReader ? ' · Modo lectura' : ''}
+                      </span>
+                      {config.showWeather && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <WeatherConditionIcon
+                              condition={weather.condition}
+                              className="w-3.5 h-3.5 shrink-0"
+                            />
+                            <span>
+                              {config.weatherUnit === 'F'
+                                ? Math.round((weather.tempC * 9) / 5 + 32)
+                                : weather.tempC}
+                              °
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </div>
 
-                <div
-                  className={`tabular-nums leading-none ${clockMetrics.lock} ${
-                    config.lockClockStyle === 'editorial'
-                      ? 'font-serif font-normal tracking-tight'
-                      : config.lockClockStyle === 'compact'
-                      ? 'font-semibold tracking-tight'
-                      : 'font-light tracking-tight'
-                  }`}
-                >
-                  {timeString}
-                </div>
+                    <div
+                      className={`tabular-nums leading-[0.95] whitespace-nowrap font-semibold tracking-[-0.04em] pt-0.5 ${
+                        clockMetrics.iphoneLock
+                      } ${isEReader ? 'font-serif' : ''}`}
+                    >
+                      {timeString}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className={`inline-flex items-center gap-1.5 text-[11px] ${themeClasses.muted}`}>
+                      <Lock className="w-3 h-3" />
+                      <span>Bloqueado</span>
+                    </div>
 
-                <div className={`text-xs ${themeClasses.muted}`}>
-                  {dateString}
-                  {isEReader ? ' · Modo lectura' : ''}
-                </div>
+                    <div
+                      className={`tabular-nums leading-none ${clockMetrics.lock} ${
+                        config.lockClockStyle === 'editorial'
+                          ? 'font-serif font-normal tracking-tight'
+                          : config.lockClockStyle === 'compact'
+                          ? 'font-semibold tracking-tight'
+                          : 'font-light tracking-tight'
+                      }`}
+                    >
+                      {timeString}
+                    </div>
 
-                {config.showWeather && (
-                  <div
-                    className={`pt-0.5 inline-flex items-center gap-1.5 text-xs ${themeClasses.muted}`}
-                  >
-                    <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
-                    <span>{formatWeatherText()}</span>
-                  </div>
+                    <div className={`text-xs ${themeClasses.muted}`}>
+                      {dateString}
+                      {isEReader ? ' · Modo lectura' : ''}
+                    </div>
+
+                    {config.showWeather && (
+                      <div
+                        className={`pt-0.5 inline-flex items-center gap-1.5 text-xs ${themeClasses.muted}`}
+                      >
+                        <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
+                        <span>{formatWeatherText()}</span>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {config.lockMessage.trim() && (
@@ -639,7 +1064,8 @@ export function PhoneSimulator({
                 )}
               </div>
 
-              {config.lockShowNotifications && (
+              <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 w-full">
+              {config.lockShowNotifications ? (
                 <div className="flex-1 min-h-0 flex flex-col justify-center">
                   {notifications.length === 0 ? (
                     <div className={`text-center text-[13px] py-4 ${themeClasses.muted}`}>
@@ -714,6 +1140,8 @@ export function PhoneSimulator({
                     </div>
                   )}
                 </div>
+              ) : (
+                <div className="flex-1" />
               )}
 
               {lockNoticeToast && (
@@ -726,7 +1154,12 @@ export function PhoneSimulator({
                 </div>
               )}
 
-              <div className="space-y-4">
+              <div className="space-y-3 shrink-0">
+                <div className={`text-center text-[11px] ${themeClasses.muted}`}>
+                  {config.fingerprintUnlock
+                    ? 'Toca el sensor lateral o pulsa Huella'
+                    : 'Desliza hacia arriba o pulsa Desbloquear'}
+                </div>
                 <div className="flex items-center justify-between gap-3">
                   {config.lockShowQuickActions ? (
                     <button
@@ -773,6 +1206,7 @@ export function PhoneSimulator({
                     <div className="w-11" />
                   )}
                 </div>
+              </div>
               </div>
             </div>
           ) : phoneSubView === 'settings' ? (
@@ -977,6 +1411,22 @@ export function PhoneSimulator({
 
                   {config.showWeather && (
                     <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig({
+                            ...config,
+                            weatherBesideClock: !config.weatherBesideClock,
+                          })
+                        }
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border ${themeClasses.surface}`}
+                      >
+                        <span className="font-medium">Clima grande junto al reloj</span>
+                        <span className={themeClasses.muted}>
+                          {config.weatherBesideClock ? 'Sí' : 'No'}
+                        </span>
+                      </button>
+
                       <div className="flex items-center gap-1.5">
                         <input
                           type="text"
@@ -1030,21 +1480,54 @@ export function PhoneSimulator({
                   </button>
 
                   {config.lockScreenEnabled && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeConfig({
-                          ...config,
-                          fingerprintUnlock: !config.fingerprintUnlock,
-                        })
-                      }
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border ${themeClasses.surface}`}
-                    >
-                      <span className="font-medium">Desbloqueo por huella</span>
-                      <span className={themeClasses.muted}>
-                        {config.fingerprintUnlock ? 'Activo' : 'No'}
-                      </span>
-                    </button>
+                    <>
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className={`font-medium ${themeClasses.muted}`}>
+                          Reloj en pantalla de bloqueo
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              ['iphone', 'iPhone'],
+                              ['minimal', 'Minimal'],
+                              ['editorial', 'Editorial'],
+                              ['compact', 'Compacto'],
+                            ] as [LockClockStyle, string][]
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() =>
+                                onChangeConfig({ ...config, lockClockStyle: id })
+                              }
+                              className={`py-2 rounded-lg border font-medium text-[11px] ${
+                                config.lockClockStyle === id
+                                  ? themeClasses.toast
+                                  : themeClasses.surface
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig({
+                            ...config,
+                            fingerprintUnlock: !config.fingerprintUnlock,
+                          })
+                        }
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border ${themeClasses.surface}`}
+                      >
+                        <span className="font-medium">Desbloqueo por huella</span>
+                        <span className={themeClasses.muted}>
+                          {config.fingerprintUnlock ? 'Activo' : 'No'}
+                        </span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1066,30 +1549,56 @@ export function PhoneSimulator({
                 </div>
                 <span className={`text-xs ${themeClasses.muted}`}>{pinnedApps.length}</span>
               </div>
+              <div className="pt-2.5 pb-1 shrink-0">
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${themeClasses.surface}`}>
+                  <Search className={`w-3.5 h-3.5 shrink-0 ${themeClasses.muted}`} />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Buscar aplicación para fijar..."
+                    aria-label="Buscar aplicación para fijar"
+                    className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery('')}
+                      aria-label="Limpiar búsqueda"
+                      className={`p-0.5 rounded ${themeClasses.muted}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="flex-1 overflow-y-auto kanso-scroll py-2 space-y-1">
-                {apps
-                  .filter((a) => !a.hidden)
-                  .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-                  .map((app) => (
+                {pickerFilteredApps.length === 0 ? (
+                  <p className={`px-2.5 py-6 text-xs text-center ${themeClasses.muted}`}>
+                    Sin coincidencias para "{pickerQuery}"
+                  </p>
+                ) : (
+                  pickerFilteredApps.map((app) => (
                     <button
                       key={app.id}
                       type="button"
                       onClick={() => onTogglePin(app.id)}
                       className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         {renderStyledIcon(app, 'sm')}
-                        <span className="font-medium">{app.name}</span>
+                        <span className="font-medium truncate">{app.name}</span>
                       </div>
                       <span
-                        className={`w-5 h-5 rounded-md border flex items-center justify-center ${
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
                           app.pinned ? themeClasses.toast : themeClasses.surface
                         }`}
                       >
                         {app.pinned && <Check className="w-3 h-3" />}
                       </span>
                     </button>
-                  ))}
+                  ))
+                )}
               </div>
             </div>
           ) : phoneSubView === 'edit-dock' ? (
@@ -1110,33 +1619,53 @@ export function PhoneSimulator({
                   </span>
                 </div>
               </div>
+              <div className="pt-2.5 pb-1 shrink-0">
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${themeClasses.surface}`}>
+                  <Search className={`w-3.5 h-3.5 shrink-0 ${themeClasses.muted}`} />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Buscar aplicación..."
+                    aria-label="Buscar aplicación para el dock"
+                    className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery('')}
+                      aria-label="Limpiar búsqueda"
+                      className={`p-0.5 rounded ${themeClasses.muted}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="flex-1 overflow-y-auto kanso-scroll py-2 space-y-1">
-                {apps
-                  .filter((a) => !a.hidden)
-                  .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-                  .map((app) => {
-                    const selected = config.dockPackageNames.includes(app.packageName);
-                    return (
-                      <button
-                        key={app.id}
-                        type="button"
-                        onClick={() => toggleDockPackage(app.packageName)}
-                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
+                {pickerFilteredApps.map((app) => {
+                  const selected = (config.dockPackageNames ?? []).includes(app.packageName);
+                  return (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => toggleDockPackage(app.packageName)}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {renderStyledIcon(app, 'sm')}
+                        <span className="font-medium truncate">{app.name}</span>
+                      </div>
+                      <span
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                          selected ? themeClasses.toast : themeClasses.surface
+                        }`}
                       >
-                        <div className="flex items-center gap-2.5">
-                          {renderStyledIcon(app, 'sm')}
-                          <span className="font-medium">{app.name}</span>
-                        </div>
-                        <span
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center ${
-                            selected ? themeClasses.toast : themeClasses.surface
-                          }`}
-                        >
-                          {selected && <Check className="w-3 h-3" />}
-                        </span>
-                      </button>
-                    );
-                  })}
+                        {selected && <Check className="w-3 h-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
             /* In-Phone Swap Specific Dock Slot */
@@ -1160,31 +1689,51 @@ export function PhoneSimulator({
                   </span>
                 </div>
               </div>
+              <div className="pt-2.5 pb-1 shrink-0">
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${themeClasses.surface}`}>
+                  <Search className={`w-3.5 h-3.5 shrink-0 ${themeClasses.muted}`} />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Buscar aplicación..."
+                    aria-label="Buscar aplicación para cambiar dock"
+                    className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery('')}
+                      aria-label="Limpiar búsqueda"
+                      className={`p-0.5 rounded ${themeClasses.muted}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="flex-1 overflow-y-auto kanso-scroll py-2 space-y-1">
-                {apps
-                  .filter((a) => !a.hidden)
-                  .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-                  .map((app) => {
-                    const isCurrent = dockApps[dockSlotToSwap ?? 0]?.packageName === app.packageName;
-                    return (
-                      <button
-                        key={`swap-${app.id}`}
-                        type="button"
-                        onClick={() => replaceDockSlot(dockSlotToSwap ?? 0, app.packageName)}
-                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {renderStyledIcon(app, 'sm')}
-                          <span className="font-medium">{app.name}</span>
-                        </div>
-                        {isCurrent && (
-                          <span className={`text-[11px] font-medium ${themeClasses.muted}`}>
-                            Actual
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                {pickerFilteredApps.map((app) => {
+                  const isCurrent = dockApps[dockSlotToSwap ?? 0]?.packageName === app.packageName;
+                  return (
+                    <button
+                      key={`swap-${app.id}`}
+                      type="button"
+                      onClick={() => replaceDockSlot(dockSlotToSwap ?? 0, app.packageName)}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {renderStyledIcon(app, 'sm')}
+                        <span className="font-medium truncate">{app.name}</span>
+                      </div>
+                      {isCurrent && (
+                        <span className={`text-[11px] font-medium shrink-0 ${themeClasses.muted}`}>
+                          Actual
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             /* In-Phone Pick Weather App */
@@ -1203,117 +1752,337 @@ export function PhoneSimulator({
                   <span className="text-sm font-semibold">App de clima al tocar</span>
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto kanso-scroll py-2 space-y-1">
-                {apps
-                  .filter((a) => !a.hidden)
-                  .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-                  .map((app) => {
-                    const selected = config.weatherAppPackage === app.packageName;
-                    return (
-                      <button
-                        key={`wx-app-${app.id}`}
-                        type="button"
-                        onClick={() => {
-                          onChangeConfig({ ...config, weatherAppPackage: app.packageName });
-                          setPhoneSubView('settings');
-                        }}
-                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          {renderStyledIcon(app, 'sm')}
-                          <span className="font-medium">{app.name}</span>
-                        </div>
-                        {selected && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* Clock & Minimalist Header + Weather + Opciones button */}
-              <div className="relative z-10 px-6 pt-3 pb-2.5 flex items-start justify-between shrink-0">
-                <div>
-                  <div className={`${clockMetrics.home} leading-none font-light tracking-tight tabular-nums`}>
-                    {timeString}
-                  </div>
-                  <div className={`mt-1.5 flex items-center gap-1.5 text-xs ${themeClasses.muted}`}>
-                    <span>{dateString}</span>
-                    {config.focusMode && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Enfoque</span>
-                      </>
-                    )}
-                    {isEReader && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>E-Reader</span>
-                      </>
-                    )}
-                  </div>
-                  {config.showWeather && (
+              <div className="pt-2.5 pb-1 shrink-0">
+                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${themeClasses.surface}`}>
+                  <Search className={`w-3.5 h-3.5 shrink-0 ${themeClasses.muted}`} />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Buscar aplicación..."
+                    aria-label="Buscar aplicación de clima"
+                    className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                  />
+                  {pickerQuery && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const weatherApp = apps.find(
-                          (a) => a.packageName === config.weatherAppPackage
-                        );
-                        if (weatherApp) {
-                          handleOpenApp(weatherApp);
-                        } else {
-                          setPhoneSubView('settings');
-                        }
-                      }}
-                      title="Abrir app del clima"
-                      className={`mt-1.5 inline-flex items-center gap-1.5 text-xs hover:opacity-100 ${themeClasses.muted}`}
+                      onClick={() => setPickerQuery('')}
+                      aria-label="Limpiar búsqueda"
+                      className={`p-0.5 rounded ${themeClasses.muted}`}
                     >
-                      <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
-                      <span>{formatWeatherText()}</span>
+                      <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPhoneSubView('settings')}
-                  title="Opciones del launcher"
-                  aria-label="Abrir opciones del launcher"
-                  className={`p-2 rounded-xl border ${themeClasses.surface} opacity-85 hover:opacity-100`}
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
               </div>
+              <div className="flex-1 overflow-y-auto kanso-scroll py-2 space-y-1">
+                {pickerFilteredApps.map((app) => {
+                  const selected = config.weatherAppPackage === app.packageName;
+                  return (
+                    <button
+                      key={`wx-app-${app.id}`}
+                      type="button"
+                      onClick={() => {
+                        onChangeConfig({ ...config, weatherAppPackage: app.packageName });
+                        setPhoneSubView('settings');
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {renderStyledIcon(app, 'sm')}
+                        <span className="font-medium truncate">{app.name}</span>
+                      </div>
+                      {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="relative z-10 flex-1 min-h-0 flex flex-col"
+              onClickCapture={(e) => {
+                if (homeDidSwipeRef.current) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  homeDidSwipeRef.current = false;
+                }
+              }}
+              onPointerDown={(e) => {
+                if (isDrawerOpen) return;
+                const target = e.target as HTMLElement;
+                if (target.closest('input, select, textarea')) return;
+                homeDidSwipeRef.current = false;
+                homeSwipeStartYRef.current = e.clientY;
+                setHomeDragUpPx(0);
+              }}
+              onPointerMove={(e) => {
+                if (isDrawerOpen || homeSwipeStartYRef.current === null) return;
+                const el = homeScrollRef.current;
+                const atBottom = !el || el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+                const dy = homeSwipeStartYRef.current - e.clientY;
+                if (Math.abs(dy) > 12) {
+                  homeDidSwipeRef.current = true;
+                }
+                if (dy > 0 && atBottom) {
+                  setHomeDragUpPx(Math.min(dy, LONG_SWIPE_OPEN_PX * 1.25));
+                } else {
+                  setHomeDragUpPx(0);
+                }
+              }}
+              onPointerUp={() => {
+                if (!isDrawerOpen && homeDragUpPx >= LONG_SWIPE_OPEN_PX) {
+                  homeDidSwipeRef.current = true;
+                  setIsDrawerOpen(true);
+                }
+                homeSwipeStartYRef.current = null;
+                setHomeDragUpPx(0);
+              }}
+              onPointerCancel={() => {
+                homeSwipeStartYRef.current = null;
+                homeDidSwipeRef.current = false;
+                setHomeDragUpPx(0);
+              }}
+            >
+              {isLandscape && !isDrawerOpen ? (
+                /* Landscape Desk Clock & Weather Station */
+                <div className="relative z-10 flex-1 min-h-0 flex items-center px-7 py-2">
+                  <div className="absolute top-1 left-7 right-7 z-10 flex items-center justify-between gap-3">
+                    <span className={`text-[11px] font-medium tracking-wide uppercase ${themeClasses.muted}`}>
+                      Estación reloj & clima
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsDrawerOpen(true)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${themeClasses.surface}`}
+                      >
+                        <Grid className="w-3 h-3" />
+                        <span>Apps</span>
+                      </button>
+                      {config.lockScreenEnabled && (
+                        <button
+                          type="button"
+                          onClick={onToggleLock}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] ${themeClasses.surface}`}
+                        >
+                          <Lock className="w-3 h-3" />
+                          <span>Bloquear</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPhoneSubView('settings')}
+                        title="Opciones del launcher"
+                        aria-label="Abrir opciones del launcher"
+                        className={`p-1.5 rounded-lg border ${themeClasses.surface}`}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-              {/* Mode Toggle inside launcher (Categorías / A-Z) */}
-              <div className="relative z-10 px-6 pb-1.5 flex items-center justify-between shrink-0">
-                <div className={`flex items-center gap-4 text-xs border-b ${themeClasses.subtleBorder} w-full pb-2`}>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerMode('categories')}
-                    className={`font-medium transition-opacity whitespace-nowrap ${
-                      drawerMode === 'categories' ? 'opacity-100 underline underline-offset-8' : 'opacity-50 hover:opacity-80'
-                    }`}
-                  >
-                    Por categorías
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerMode('az')}
-                    className={`font-medium transition-opacity whitespace-nowrap ${
-                      drawerMode === 'az' ? 'opacity-100 underline underline-offset-8' : 'opacity-50 hover:opacity-80'
-                    }`}
-                  >
-                    Todas (A–Z)
-                  </button>
-                  <span className={`ml-auto text-[11px] tabular-nums ${themeClasses.muted}`}>
-                    {visibleApps.length}
-                  </span>
+                  <div className="flex-1 min-w-0 flex items-center gap-7 pt-5">
+                    {/* Left: Giant Desk Clock & Date */}
+                    <div className="flex-1 min-w-0 flex flex-col justify-center">
+                      <div
+                        className={`text-[68px] sm:text-[78px] leading-[0.95] font-light tracking-[-0.04em] tabular-nums ${
+                          isEReader ? 'font-serif' : ''
+                        }`}
+                      >
+                        {timeString}
+                      </div>
+                      <div className={`mt-2 text-sm font-medium ${themeClasses.muted}`}>
+                        {dateString}
+                      </div>
+                      {(config.focusMode || isEReader) && (
+                        <div className={`mt-1 text-[11px] ${themeClasses.muted}`}>
+                          {[config.focusMode && 'Modo enfoque', isEReader && 'Modo E-Reader']
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={`w-px h-[68%] border-l ${themeClasses.subtleBorder}`} />
+
+                    {/* Right: Weather Station Panel */}
+                    <button
+                      type="button"
+                      onClick={openWeatherTarget}
+                      title="Abrir app del clima"
+                      className="flex-1 min-w-0 flex flex-col justify-center text-left hover:opacity-90 transition-opacity"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <WeatherConditionIcon
+                          condition={weather.condition}
+                          className="w-12 h-12 shrink-0 opacity-95"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[40px] leading-none font-light tabular-nums">
+                            {formatTemp(weather.tempC)}°
+                            <span className="text-xl opacity-75">{config.weatherUnit}</span>
+                          </div>
+                          <div className="mt-1 text-sm font-medium truncate">
+                            {weather.condition}
+                          </div>
+                          <div className={`text-xs truncate ${themeClasses.muted}`}>
+                            {weather.city}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={`mt-4 pt-3 border-t ${themeClasses.subtleBorder} grid grid-cols-3 gap-x-3 gap-y-2 text-[11px]`}>
+                        <div>
+                          <div className={themeClasses.muted}>Sensación</div>
+                          <div className="font-medium tabular-nums">
+                            {weather.feelsLikeC !== undefined ? `${formatTemp(weather.feelsLikeC)}°` : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className={themeClasses.muted}>Humedad</div>
+                          <div className="font-medium tabular-nums">
+                            {weather.humidity !== undefined ? `${weather.humidity}%` : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className={themeClasses.muted}>Viento</div>
+                          <div className="font-medium tabular-nums">
+                            {weather.windKmh !== undefined ? `${weather.windKmh} km/h` : '—'}
+                          </div>
+                        </div>
+                        {weather.tempMinC !== undefined && weather.tempMaxC !== undefined && (
+                          <div>
+                            <div className={themeClasses.muted}>Mín / Máx</div>
+                            <div className="font-medium tabular-nums">
+                              {formatTemp(weather.tempMinC)}° / {formatTemp(weather.tempMaxC)}°
+                            </div>
+                          </div>
+                        )}
+                        {weather.pressureHpa !== undefined && (
+                          <div>
+                            <div className={themeClasses.muted}>Presión</div>
+                            <div className="font-medium tabular-nums">{weather.pressureHpa} hPa</div>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <>
+              {/* Clock & Minimalist Header + Weather + Settings gear button */}
+              {config.showWeather && config.weatherBesideClock ? (
+                <div className="relative z-10 px-6 pt-2.5 pb-2.5 shrink-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`min-w-0 flex items-center gap-1.5 text-xs ${themeClasses.muted}`}>
+                      <span className="truncate">{dateString}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{weather.city}</span>
+                      {config.focusMode && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0">Enfoque</span>
+                        </>
+                      )}
+                      {isEReader && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0">E-Reader</span>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPhoneSubView('settings')}
+                      title="Opciones del launcher"
+                      aria-label="Abrir opciones del launcher"
+                      className={`p-2 rounded-xl border shrink-0 ${themeClasses.surface} opacity-85 hover:opacity-100`}
+                    >
+                      <Settings className="w-4 h-4" />
+                    </button>
+                  </div>
 
-              {/* Scrollable Launcher Body */}
-              <div className="relative z-10 flex-1 overflow-y-auto kanso-scroll px-4 py-2 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div
+                      className={`${
+                        (config.clockScale ?? 'medium') === 'xlarge' ? 'text-[52px]' : clockMetrics.home
+                      } leading-none font-light tracking-tight tabular-nums shrink-0`}
+                    >
+                      {timeString}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openWeatherTarget}
+                      title="Abrir app del clima"
+                      className="min-w-0 flex items-center gap-2.5 text-left hover:opacity-85 transition-opacity"
+                    >
+                      <WeatherConditionIcon
+                        condition={weather.condition}
+                        className="w-9 h-9 shrink-0 opacity-90"
+                      />
+                      <div className="min-w-0 leading-tight">
+                        <div className="text-[20px] font-light tabular-nums leading-none">
+                          {formatTemp(weather.tempC)}°{config.weatherUnit}
+                        </div>
+                        <div className={`mt-1 text-[11px] leading-tight whitespace-nowrap ${themeClasses.muted}`}>
+                          {weather.condition}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="relative z-10 px-6 pt-3 pb-2.5 flex items-start justify-between gap-2 shrink-0">
+                  <div className="min-w-0 flex-1">
+                    <div className={`${clockMetrics.home} leading-none font-light tracking-tight tabular-nums`}>
+                      {timeString}
+                    </div>
+                    <div className={`mt-1.5 flex items-center gap-1.5 text-xs ${themeClasses.muted}`}>
+                      <span>{dateString}</span>
+                      {config.focusMode && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Enfoque</span>
+                        </>
+                      )}
+                      {isEReader && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>E-Reader</span>
+                        </>
+                      )}
+                    </div>
+                    {config.showWeather && (
+                      <button
+                        type="button"
+                        onClick={openWeatherTarget}
+                        title="Abrir app del clima"
+                        className={`mt-1.5 inline-flex items-center gap-1.5 text-xs hover:opacity-100 ${themeClasses.muted}`}
+                      >
+                        <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
+                        <span>{formatWeatherText()}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setPhoneSubView('settings')}
+                    title="Opciones del launcher"
+                    aria-label="Abrir opciones del launcher"
+                    className={`p-2 rounded-xl border shrink-0 ${themeClasses.surface} opacity-85 hover:opacity-100`}
+                  >
+                    <Settings className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Clean Home Body (sin categorías en pantalla principal) */}
+              <div
+                ref={homeScrollRef}
+                className="relative z-10 flex-1 overflow-y-auto kanso-scroll px-4 py-2 space-y-3"
+              >
                 {query.trim().length > 0 ? (
                   <div className="space-y-1">
                     {visibleApps.length === 0 ? (
@@ -1322,18 +2091,6 @@ export function PhoneSimulator({
                       </p>
                     ) : (
                       visibleApps.map((app) => renderAppItem(app, true))
-                    )}
-                  </div>
-                ) : drawerMode === 'az' ? (
-                  <div
-                    className={
-                      config.displayMode === 'compact-grid'
-                        ? 'grid grid-cols-3 gap-2 px-1'
-                        : 'space-y-0.5'
-                    }
-                  >
-                    {visibleApps.map((app) =>
-                      renderAppItem(app, config.displayMode !== 'compact-grid')
                     )}
                   </div>
                 ) : (
@@ -1428,11 +2185,11 @@ export function PhoneSimulator({
                             Sin avisos pendientes
                           </p>
                         ) : (
-                          <div className="space-y-1">
+                          <div className="space-y-1.5">
                             {notifications.map((n) => (
                               <div
                                 key={n.id}
-                                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${themeClasses.surface}`}
+                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${themeClasses.surface}`}
                               >
                                 <button
                                   type="button"
@@ -1464,84 +2221,43 @@ export function PhoneSimulator({
                             ))}
                           </div>
                         )}
-                        <div className={`mx-1 mt-2.5 border-b ${themeClasses.subtleBorder}`} />
                       </div>
                     )}
-
-                    {/* Auto-Organized Categories */}
-                    <div className="space-y-0.5 pb-3">
-                      {groupedByCategory.map(([category, catApps]) => {
-                        const isOpen = expandedCategory === category;
-                        return (
-                          <div key={category}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedCategory(isOpen ? null : category)
-                              }
-                              className={`w-full flex items-center justify-between px-2 py-2 rounded-lg ${
-                                isEReader ? 'transition-none' : 'transition-colors'
-                              } ${themeClasses.hoverRow}`}
-                            >
-                              <div className="flex items-center gap-2">
-                                {isOpen ? (
-                                  <ChevronDown className="w-3.5 h-3.5 opacity-60" />
-                                ) : (
-                                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                                )}
-                                <span
-                                  className={`${fontMetrics.cat} ${
-                                    isOpen ? 'font-semibold' : 'font-normal'
-                                  }`}
-                                >
-                                  {category}
-                                </span>
-                              </div>
-                              {config.showCategoryCounts && (
-                                <span className={`text-xs tabular-nums ${themeClasses.muted}`}>
-                                  {catApps.length}
-                                </span>
-                              )}
-                            </button>
-
-                            {isOpen && (
-                              <div
-                                className={
-                                  config.displayMode === 'compact-grid'
-                                    ? 'grid grid-cols-3 gap-2 px-2 py-2'
-                                    : 'pl-4 pr-1 py-0.5 space-y-0.5'
-                                }
-                              >
-                                {catApps.map((app) => renderAppItem(app, false))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
                   </>
                 )}
               </div>
 
-              {/* Launch Simulation Toast */}
-              {launchedToast && (
-                <div className="absolute left-5 right-5 bottom-28 z-20 pointer-events-none">
-                  <div
-                    className={`px-3.5 py-2.5 rounded-xl border shadow-lg flex items-center justify-between text-xs ${themeClasses.toast}`}
-                  >
-                    <span className="font-medium truncate">
-                      Abriendo {launchedToast.name}
+              {/* Long swipe up cue for App Drawer */}
+              <div className="relative z-10 px-4 pt-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDrawerOpen(true)}
+                  className={`w-full flex flex-col items-center gap-1 py-1.5 rounded-xl transition-opacity ${themeClasses.muted} hover:opacity-100`}
+                >
+                  {homeDragUpPx > 4 && (
+                    <div className="w-16 h-1 rounded-full bg-current/20 overflow-hidden">
+                      <div
+                        className="h-full bg-current transition-none"
+                        style={{
+                          width: `${Math.min(100, Math.round((homeDragUpPx / LONG_SWIPE_OPEN_PX) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-[11px]">
+                    <ChevronUp className="w-3.5 h-3.5" />
+                    <span>
+                      {homeDragUpPx > 18
+                        ? 'Sigue deslizando para abrir el cajón'
+                        : 'Desliza largo hacia arriba · Todas las apps'}
                     </span>
-                    <span className="opacity-70 shrink-0 ml-2">
-                      {launchedToast.category}
-                    </span>
-                  </div>
-                </div>
-              )}
+                  </span>
+                </button>
+              </div>
 
               {/* Thumb-Zone Bottom Search */}
               {config.thumbSearchEnabled && (
-                <div className="relative z-10 px-4 pt-1.5 pb-1.5 shrink-0">
+                <div className="relative z-10 px-4 pt-1 pb-1.5 shrink-0">
                   <div
                     className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border ${themeClasses.surface}`}
                   >
@@ -1568,88 +2284,560 @@ export function PhoneSimulator({
                 </div>
               )}
 
-              {/* Configurable Bottom Dock (3, 4 or 5 apps, hold to change) */}
+              {/* Configurable Bottom Dock (3, 4 or 5 apps, drag horizontally to reorder or hold to change) */}
               {config.dockCount > 0 && dockApps.length > 0 && (
                 <div className="relative z-10 px-5 pt-1 pb-1.5 shrink-0">
                   <div
+                    ref={dockGridRef}
                     className="grid gap-2 justify-items-center"
                     style={{ gridTemplateColumns: `repeat(${dockApps.length}, minmax(0, 1fr))` }}
                   >
-                    {dockApps.map((app, slotIdx) => (
-                      <button
-                        key={`dock-${slotIdx}-${app.id}`}
-                        type="button"
-                        onPointerDown={() => {
-                          dockLongPressedRef.current = false;
-                          if (dockHoldTimerRef.current) {
-                            window.clearTimeout(dockHoldTimerRef.current);
-                          }
-                          dockHoldTimerRef.current = window.setTimeout(() => {
-                            dockLongPressedRef.current = true;
+                    {dockApps.map((app, slotIdx) => {
+                      const isDragging = draggingDockIdx === slotIdx;
+                      return (
+                        <button
+                          key={`dock-${app.id}`}
+                          type="button"
+                          onPointerDown={(e) => startDockPointerInteraction(slotIdx, e)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
                             setDockSlotToSwap(slotIdx);
                             setPhoneSubView('swap-dock');
-                          }, 420);
-                        }}
-                        onPointerUp={() => {
-                          if (dockHoldTimerRef.current) {
-                            window.clearTimeout(dockHoldTimerRef.current);
-                            dockHoldTimerRef.current = null;
+                          }}
+                          onClick={() => {
+                            if (dockLongPressedRef.current || dockDidDragRef.current) {
+                              dockLongPressedRef.current = false;
+                              return;
+                            }
+                            handleOpenApp(app);
+                          }}
+                          style={
+                            isDragging
+                              ? {
+                                  transform: `translateX(${dockDragOffsetX}px) scale(1.12)`,
+                                  zIndex: 20,
+                                }
+                              : undefined
                           }
-                        }}
-                        onPointerLeave={() => {
-                          if (dockHoldTimerRef.current) {
-                            window.clearTimeout(dockHoldTimerRef.current);
-                            dockHoldTimerRef.current = null;
-                          }
-                        }}
-                        onPointerCancel={() => {
-                          if (dockHoldTimerRef.current) {
-                            window.clearTimeout(dockHoldTimerRef.current);
-                            dockHoldTimerRef.current = null;
-                          }
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          setDockSlotToSwap(slotIdx);
-                          setPhoneSubView('swap-dock');
-                        }}
-                        onClick={() => {
-                          if (dockLongPressedRef.current) {
-                            dockLongPressedRef.current = false;
-                            return;
-                          }
-                          handleOpenApp(app);
-                        }}
-                        title={`${app.name} (mantén pulsado para cambiar)`}
-                        aria-label={`Abrir ${app.name} desde el dock (mantén pulsado para cambiar)`}
-                        className="flex flex-col items-center gap-0.5 group"
-                      >
-                        <span
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-transform group-active:scale-95 ${
-                            config.iconStyle === 'original'
-                              ? CATEGORY_ACCENT_MAP[app.category]
-                              : themeClasses.adaptedIcon
+                          title={`${app.name} (arrastra para mover o mantén para cambiar)`}
+                          aria-label={`Abrir ${app.name} desde el dock (arrastra para mover o mantén para cambiar)`}
+                          className={`relative flex flex-col items-center gap-0.5 group touch-none ${
+                            isDragging ? 'opacity-95' : 'transition-transform duration-150'
                           }`}
                         >
-                          <AppIconGlyph iconKey={app.iconKey} className="w-4 h-4" />
-                        </span>
-                      </button>
-                    ))}
+                          <span
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-transform group-active:scale-95 ${
+                              isDragging ? 'ring-2 ring-current/40 shadow-lg' : ''
+                            } ${
+                              config.iconStyle === 'original'
+                                ? CATEGORY_ACCENT_MAP[app.category]
+                                : themeClasses.adaptedIcon
+                            }`}
+                          >
+                            <AppIconGlyph iconKey={app.iconKey} className="w-4 h-4" />
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
-            </>
+                </>
+              )}
+
+              {/* App Drawer Overlay (Cajón de apps con todas las categorías) */}
+              {isDrawerOpen && (
+                <div
+                  className={`absolute inset-0 z-20 flex flex-col ${themeClasses.shell}`}
+                  onClickCapture={(e) => {
+                    if (drawerDidSwipeRef.current) {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      drawerDidSwipeRef.current = false;
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    const target = e.target as HTMLElement;
+                    if (target.closest('input, select, textarea')) return;
+                    drawerDidSwipeRef.current = false;
+                    drawerSwipeStartYRef.current = e.clientY;
+                  }}
+                  onPointerMove={(e) => {
+                    if (drawerSwipeStartYRef.current === null) return;
+                    if (Math.abs(e.clientY - drawerSwipeStartYRef.current) > 12) {
+                      drawerDidSwipeRef.current = true;
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (drawerSwipeStartYRef.current !== null) {
+                      const dy = e.clientY - drawerSwipeStartYRef.current;
+                      const atTop = !drawerScrollRef.current || drawerScrollRef.current.scrollTop <= 2;
+                      drawerSwipeStartYRef.current = null;
+                      if (atTop && dy >= 75) {
+                        drawerDidSwipeRef.current = true;
+                        setIsDrawerOpen(false);
+                      }
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    drawerSwipeStartYRef.current = null;
+                    drawerDidSwipeRef.current = false;
+                  }}
+                >
+                  <div className="px-5 pt-2 pb-1.5 shrink-0">
+                    <div className="mx-auto w-10 h-1 rounded-full bg-current opacity-25 mb-2.5" />
+                    <div className="flex items-center justify-between gap-2 pb-2">
+                      <div>
+                        <div className="text-sm font-semibold">Todas las apps</div>
+                        <div className={`text-[11px] tabular-nums ${themeClasses.muted}`}>
+                          {visibleApps.length} aplicaciones
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsDrawerOpen(false)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium ${themeClasses.surface}`}
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+
+                    <div className={`flex items-center gap-4 text-xs border-b ${themeClasses.subtleBorder} pb-2`}>
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab('categories')}
+                        className={`font-medium transition-opacity whitespace-nowrap ${
+                          drawerTab === 'categories' ? 'opacity-100 underline underline-offset-8' : 'opacity-50 hover:opacity-80'
+                        }`}
+                      >
+                        Categorías
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab('az')}
+                        className={`font-medium transition-opacity whitespace-nowrap ${
+                          drawerTab === 'az' ? 'opacity-100 underline underline-offset-8' : 'opacity-50 hover:opacity-80'
+                        }`}
+                      >
+                        A–Z
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab('cards')}
+                        className={`font-medium transition-opacity whitespace-nowrap ${
+                          drawerTab === 'cards' ? 'opacity-100 underline underline-offset-8' : 'opacity-50 hover:opacity-80'
+                        }`}
+                      >
+                        Tarjetas
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={drawerScrollRef}
+                    className="flex-1 overflow-y-auto kanso-scroll px-4 py-2 space-y-2"
+                  >
+                    {query.trim().length > 0 ? (
+                      visibleApps.length === 0 ? (
+                        <p className={`px-2.5 py-6 text-xs text-center ${themeClasses.muted}`}>
+                          Sin coincidencias para "{query}"
+                        </p>
+                      ) : (
+                        visibleApps.map((app) => renderAppItem(app, true))
+                      )
+                    ) : drawerTab === 'cards' ? (
+                      editingCardId !== null ? (
+                        <div className="space-y-3 pb-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">
+                              {editingCardId === 'new' ? 'Nueva tarjeta' : 'Editar tarjeta'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCardId(null);
+                                  setCardSearchQuery('');
+                                }}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] ${themeClasses.surface}`}
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={saveCardDraft}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${themeClasses.toast}`}
+                              >
+                                Guardar
+                              </button>
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={cardTitleDraft}
+                            onChange={(e) => setCardTitleDraft(e.target.value)}
+                            placeholder="Nombre de la tarjeta (ej. Trabajo, Banco)"
+                            className={`w-full px-3 py-2 rounded-xl border text-xs bg-transparent outline-none ${themeClasses.surface}`}
+                          />
+
+                          {editingCardId === 'new' && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Trabajo', 'Finanzas', 'Día a día', 'Viajes', 'Salud'].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setCardTitleDraft(preset)}
+                                  className={`px-2 py-1 rounded-lg border text-[11px] ${themeClasses.surface}`}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {editingCardId !== 'new' && (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => moveCardById(editingCardId, -1)}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] ${themeClasses.surface}`}
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                  <span>Subir</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveCardById(editingCardId, 1)}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] ${themeClasses.surface}`}
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                  <span>Bajar</span>
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => deleteCardById(editingCardId)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] text-rose-500 ${themeClasses.surface}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Eliminar</span>
+                              </button>
+                            </div>
+                          )}
+
+                          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${themeClasses.surface}`}>
+                            <Search className={`w-3.5 h-3.5 shrink-0 ${themeClasses.muted}`} />
+                            <input
+                              type="text"
+                              value={cardSearchQuery}
+                              onChange={(e) => setCardSearchQuery(e.target.value)}
+                              placeholder="Buscar app para esta tarjeta..."
+                              className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                            />
+                            {cardSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setCardSearchQuery('')}
+                                className={`p-0.5 rounded ${themeClasses.muted}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className={`text-[11px] ${themeClasses.muted}`}>
+                            Seleccionadas: {cardAppsDraft.length}
+                          </div>
+
+                          <div className="space-y-1">
+                            {cardPickerApps.map((app) => {
+                              const selected = cardAppsDraft.includes(app.packageName);
+                              return (
+                                <button
+                                  key={`card-pick-${app.id}`}
+                                  type="button"
+                                  onClick={() =>
+                                    setCardAppsDraft((prev) =>
+                                      prev.includes(app.packageName)
+                                        ? prev.filter((p) => p !== app.packageName)
+                                        : [...prev, app.packageName]
+                                    )
+                                  }
+                                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs ${themeClasses.hoverRow}`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {renderStyledIcon(app, 'sm')}
+                                    <span className="font-medium truncate">{app.name}</span>
+                                  </div>
+                                  <span
+                                    className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                                      selected ? themeClasses.toast : themeClasses.surface
+                                    }`}
+                                  >
+                                    {selected && <Check className="w-3 h-3" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3 pb-3">
+                          <div className="flex items-center justify-between px-1">
+                            <span className={`text-[11px] ${themeClasses.muted}`}>
+                              {(config.customCards ?? []).length === 0
+                                ? 'Organizá tus apps por tarjetas'
+                                : `${(config.customCards ?? []).length} ${(config.customCards ?? []).length === 1 ? 'tarjeta' : 'tarjetas'}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={openNewCardEditor}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${themeClasses.surface}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Nueva tarjeta</span>
+                            </button>
+                          </div>
+
+                          {(config.customCards ?? []).length === 0 ? (
+                            <div className={`rounded-2xl border p-4 text-center space-y-2.5 ${themeClasses.surface}`}>
+                              <div className="text-xs font-semibold">
+                                Elegí tus apps y armá tus tarjetas
+                              </div>
+                              <p className={`text-[11px] leading-relaxed ${themeClasses.muted}`}>
+                                Agrupá las apps que quieras en tarjetas personalizadas como Trabajo, Banco o Viajes.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={openNewCardEditor}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium ${themeClasses.toast}`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Crear primera tarjeta</span>
+                              </button>
+                            </div>
+                          ) : (
+                            (config.customCards ?? []).map((card) => {
+                              const byPkg = new Map(visibleApps.map((a) => [a.packageName, a]));
+                              const cardApps = card.packageNames
+                                .map((pkg) => byPkg.get(pkg))
+                                .filter((a): a is LauncherApp => Boolean(a));
+                              return (
+                                <div
+                                  key={card.id}
+                                  className={`rounded-2xl border p-3.5 space-y-2.5 ${themeClasses.surface}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold truncate">{card.title}</div>
+                                      <div className={`text-[11px] ${themeClasses.muted}`}>
+                                        {cardApps.length} {cardApps.length === 1 ? 'app' : 'apps'}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditCardEditor(card)}
+                                      className={`px-2 py-1 rounded-lg border text-[11px] ${themeClasses.hoverRow} ${themeClasses.subtleBorder}`}
+                                    >
+                                      Editar
+                                    </button>
+                                  </div>
+
+                                  {cardApps.length === 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditCardEditor(card)}
+                                      className={`w-full py-3 rounded-xl border border-dashed text-[11px] ${themeClasses.muted} ${themeClasses.subtleBorder}`}
+                                    >
+                                      Tocá Editar para elegir apps
+                                    </button>
+                                  ) : (
+                                    <div className="grid grid-cols-3 gap-2">
+                                      {cardApps.map((app) => (
+                                        <button
+                                          key={`${card.id}-${app.id}`}
+                                          type="button"
+                                          onClick={() => {
+                                            setIsDrawerOpen(false);
+                                            handleOpenApp(app);
+                                          }}
+                                          className={`flex flex-col items-center justify-center gap-1.5 p-2 rounded-xl border min-h-[60px] ${themeClasses.gridTile}`}
+                                        >
+                                          {renderStyledIcon(app, 'sm') ?? (
+                                            <span className="text-[11px] font-semibold opacity-70">
+                                              {app.name.slice(0, 2).toUpperCase()}
+                                            </span>
+                                          )}
+                                          <span className={`${fontMetrics.compact} font-medium truncate w-full text-center`}>
+                                            {app.name}
+                                          </span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )
+                    ) : drawerTab === 'az' ? (
+                      <div
+                        className={
+                          config.displayMode === 'compact-grid'
+                            ? 'grid grid-cols-3 gap-2 px-1'
+                            : 'space-y-0.5'
+                        }
+                      >
+                        {visibleApps.map((app) =>
+                          renderAppItem(app, config.displayMode !== 'compact-grid')
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5 pb-3">
+                        {groupedByCategory.map(([category, catApps]) => {
+                          const isOpen = expandedCategory === category;
+                          return (
+                            <div key={category}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedCategory(isOpen ? null : category)
+                                }
+                                className={`w-full flex items-center justify-between px-2 py-2 rounded-lg ${
+                                  isEReader ? 'transition-none' : 'transition-colors'
+                                } ${themeClasses.hoverRow}`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  {isOpen ? (
+                                    <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                                  )}
+                                  <span
+                                    className={`${fontMetrics.cat} ${
+                                      isOpen ? 'font-semibold' : 'font-normal'
+                                    }`}
+                                  >
+                                    {category}
+                                  </span>
+                                </div>
+                                {config.showCategoryCounts && (
+                                  <span className={`text-xs tabular-nums ${themeClasses.muted}`}>
+                                    {catApps.length}
+                                  </span>
+                                )}
+                              </button>
+
+                              {isOpen && (
+                                <div
+                                  className={
+                                    config.displayMode === 'compact-grid'
+                                      ? 'grid grid-cols-3 gap-2 px-2 py-2'
+                                      : 'pl-4 pr-1 py-0.5 space-y-0.5'
+                                  }
+                                >
+                                  {catApps.map((app) => renderAppItem(app, false))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Drawer Search */}
+                  <div className="px-4 pt-1.5 pb-2 shrink-0">
+                    <div
+                      className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border ${themeClasses.surface}`}
+                    >
+                      <Search className={`w-4 h-4 shrink-0 ${themeClasses.muted}`} />
+                      <input
+                        type="text"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Buscar en todas las apps..."
+                        aria-label="Buscar en el cajón de apps"
+                        className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+                      />
+                      {query && (
+                        <button
+                          type="button"
+                          onClick={() => setQuery('')}
+                          aria-label="Limpiar búsqueda"
+                          className={`p-0.5 rounded ${themeClasses.muted}`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Launch Simulation Toast */}
+              {launchedToast && (
+                <div className="absolute left-5 right-5 bottom-28 z-30 pointer-events-none">
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl border shadow-lg flex items-center justify-between text-xs ${themeClasses.toast}`}
+                  >
+                    <span className="font-medium truncate">
+                      Abriendo {launchedToast.name}
+                    </span>
+                    <span className="opacity-70 shrink-0 ml-2">
+                      {launchedToast.category}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
-          {/* Android Gesture Navigation Pill */}
-          <div className="relative z-10 pb-2.5 pt-0.5 flex justify-center shrink-0">
-            <div className="w-24 h-1 rounded-full bg-current opacity-20" />
+          {/* Interactive Android Home Gesture Pill */}
+          <div className="relative z-30 pb-2 pt-1 flex justify-center shrink-0">
+            <button
+              type="button"
+              onClick={handleHomeGesture}
+              onPointerDown={(e) => {
+                pillSwipeStartYRef.current = e.clientY;
+              }}
+              onPointerUp={(e) => {
+                if (pillSwipeStartYRef.current !== null) {
+                  const dy = pillSwipeStartYRef.current - e.clientY;
+                  pillSwipeStartYRef.current = null;
+                  if (dy >= 16) {
+                    handleHomeGesture();
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                pillSwipeStartYRef.current = null;
+              }}
+              title="Gesto Home (toca o desliza hacia arriba para volver al inicio)"
+              aria-label="Gesto de inicio (Home)"
+              className="px-6 py-1.5 -my-1 group cursor-pointer"
+            >
+              <span className="block w-24 h-1 rounded-full bg-current opacity-30 group-hover:opacity-60 group-active:scale-x-110 transition-all" />
+            </button>
           </div>
         </div>
       </div>
 
       {/* Quick simulator controls below device */}
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+        <button
+          type="button"
+          onClick={handleHomeGesture}
+          disabled={isLocked}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white text-zinc-700 border border-zinc-200 hover:border-zinc-300 disabled:opacity-40 transition-colors"
+        >
+          <Home className="w-3.5 h-3.5" />
+          <span>Gesto Home</span>
+        </button>
+
         <button
           type="button"
           onClick={onQuickToggleEReader}
@@ -1670,9 +2858,22 @@ export function PhoneSimulator({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white text-zinc-700 border border-zinc-200 hover:border-zinc-300 transition-colors"
           >
             <Lock className="w-3.5 h-3.5" />
-            <span>{isLocked ? 'Desbloquear' : 'Bloquear pantalla'}</span>
+            <span>{isLocked ? 'Desbloquear (sensor)' : 'Bloquear pantalla'}</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setIsLandscape((prev) => !prev)}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+            isLandscape
+              ? 'bg-zinc-900 text-white border-zinc-900'
+              : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-300'
+          }`}
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+          <span>{isLandscape ? 'Modo vertical' : 'Modo horizontal'}</span>
+        </button>
       </div>
     </div>
   );

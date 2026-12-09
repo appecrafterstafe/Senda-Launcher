@@ -1,17 +1,19 @@
 package com.senda.launcher.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +25,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.senda.launcher.model.AppNotificationItem
 import com.senda.launcher.model.ClockScaleMode
 import com.senda.launcher.model.LauncherThemeMode
+import com.senda.launcher.model.LockClockStyleMode
 import com.senda.launcher.model.WeatherInfo
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,6 +48,7 @@ import kotlin.math.roundToInt
 fun LockScreen(
     theme: LauncherThemeMode,
     clockScale: ClockScaleMode,
+    lockClockStyle: LockClockStyleMode = LockClockStyleMode.IPHONE,
     weather: WeatherInfo?,
     showWeather: Boolean,
     weatherFahrenheit: Boolean,
@@ -69,81 +76,169 @@ fun LockScreen(
     val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale("es")) }
     val now = remember { Date() }
     var showAllNotifications by remember { mutableStateOf(false) }
+    var swipeUpAccumulator by remember { mutableFloatStateOf(0f) }
+    val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
-    LaunchedEffect(fingerprintEnabled) {
-        if (fingerprintEnabled) {
-            onFingerprintUnlock()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier.padding(top = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = timeFormat.format(now),
-                    color = fgColor,
-                    fontSize = clockScale.lockSp.sp,
-                    lineHeight = (clockScale.lockSp + 4).sp,
-                    fontFamily = fontFamily,
-                    fontWeight = FontWeight.Light
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = dateFormat.format(now).replaceFirstChar { it.uppercase() },
-                    color = mutedColor,
-                    fontSize = 14.sp,
-                    fontFamily = fontFamily
-                )
-                if (showWeather && weather != null) {
-                    val temp = if (weatherFahrenheit) {
-                        (weather.tempCelsius * 9.0 / 5.0 + 32.0).roundToInt()
-                    } else {
-                        weather.tempCelsius
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .pointerInput(fingerprintEnabled) {
+                detectVerticalDragGestures(
+                    onDragStart = { swipeUpAccumulator = 0f },
+                    onDragEnd = { swipeUpAccumulator = 0f },
+                    onDragCancel = { swipeUpAccumulator = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (dragAmount < 0f) {
+                            swipeUpAccumulator += -dragAmount
+                            if (swipeUpAccumulator >= swipeThresholdPx) {
+                                swipeUpAccumulator = 0f
+                                if (fingerprintEnabled) onFingerprintUnlock() else onUnlock()
+                            }
+                        }
                     }
-                    val unit = if (weatherFahrenheit) "°F" else "°C"
-                    Spacer(modifier = Modifier.height(6.dp))
+                )
+            }
+    ) {
+        val isCompact = lockClockStyle == LockClockStyleMode.COMPACTO
+        val isIphone = lockClockStyle == LockClockStyleMode.IPHONE
+        val clockFont = if (lockClockStyle == LockClockStyleMode.EDITORIAL || theme == LauncherThemeMode.EREADER) {
+            FontFamily.Serif
+        } else {
+            FontFamily.SansSerif
+        }
+        val timeText = runCatching { timeFormat.format(now) }.getOrDefault("--:--")
+        val dateText = runCatching { dateFormat.format(now).replaceFirstChar { it.uppercase() } }.getOrDefault("")
+        val tempValue = weather?.let {
+            if (weatherFahrenheit) (it.tempCelsius * 9.0 / 5.0 + 32.0).roundToInt() else it.tempCelsius
+        }
+        val tempUnit = if (weatherFahrenheit) "°F" else "°C"
+        val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+        val clockHeaderBlock: @Composable (Modifier) -> Unit = { headerModifier ->
+            Column(
+                modifier = headerModifier,
+                horizontalAlignment = if (isCompact) Alignment.Start else Alignment.CenterHorizontally
+            ) {
+                if (isIphone) {
+                    val baseIphoneSp = if (isLandscape) {
+                        clockScale.iphoneLockSp.coerceAtMost(84)
+                    } else {
+                        clockScale.iphoneLockSp
+                    }
+                    val effectiveIphoneSp = if (timeText.length > 5) {
+                        (baseIphoneSp * 0.68f).roundToInt()
+                    } else {
+                        baseIphoneSp
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        WeatherStatusIcon(
-                            condition = weather.condition,
-                            tint = fgColor.copy(alpha = 0.85f),
-                            size = 16.dp
-                        )
                         Text(
-                            text = "$temp$unit · ${weather.condition} · ${weather.city}",
+                            text = dateText,
                             color = mutedColor,
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
                             fontFamily = fontFamily
                         )
+                        if (showWeather && weather != null && tempValue != null) {
+                            Text(
+                                text = "·",
+                                color = mutedColor,
+                                fontSize = 15.sp,
+                                fontFamily = fontFamily
+                            )
+                            WeatherStatusIcon(
+                                condition = weather.condition,
+                                tint = fgColor.copy(alpha = 0.82f),
+                                size = 16.dp
+                            )
+                            Text(
+                                text = "$tempValue°",
+                                color = mutedColor,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = fontFamily
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = timeText,
+                        color = fgColor,
+                        fontSize = effectiveIphoneSp.sp,
+                        lineHeight = (effectiveIphoneSp + 2).sp,
+                        fontFamily = clockFont,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-2.5).sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                } else {
+                    val standardSp = if (isCompact) {
+                        (clockScale.lockSp - 12).coerceAtLeast(30)
+                    } else if (isLandscape) {
+                        clockScale.lockSp.coerceAtMost(72)
+                    } else {
+                        clockScale.lockSp
+                    }
+                    Text(
+                        text = timeText,
+                        color = fgColor,
+                        fontSize = standardSp.sp,
+                        lineHeight = (standardSp + 4).sp,
+                        fontFamily = clockFont,
+                        fontWeight = when (lockClockStyle) {
+                            LockClockStyleMode.COMPACTO -> FontWeight.SemiBold
+                            LockClockStyleMode.EDITORIAL -> FontWeight.Normal
+                            else -> FontWeight.Light
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = dateText,
+                        color = mutedColor,
+                        fontSize = 14.sp,
+                        fontFamily = fontFamily
+                    )
+                    if (showWeather && weather != null && tempValue != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            WeatherStatusIcon(
+                                condition = weather.condition,
+                                tint = fgColor.copy(alpha = 0.85f),
+                                size = 16.dp
+                            )
+                            Text(
+                                text = "$tempValue$tempUnit · ${weather.condition} · ${weather.city}",
+                                color = mutedColor,
+                                fontSize = 13.sp,
+                                fontFamily = fontFamily
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Menos pantalla, más foco",
                     color = mutedColor,
                     fontSize = 12.sp,
                     fontFamily = fontFamily,
-                    textAlign = TextAlign.Center
+                    textAlign = if (isCompact) TextAlign.Start else TextAlign.Center
                 )
             }
+        }
 
+        val notificationsBlock: @Composable (Modifier) -> Unit = { notifModifier ->
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
+                modifier = notifModifier,
                 contentAlignment = Alignment.Center
             ) {
                 if (!notificationPermissionGranted) {
@@ -219,7 +314,7 @@ fun LockScreen(
 
                         visibleList.forEach { notif ->
                             val timeLabel = remember(notif.postTime) {
-                                timeFormat.format(Date(notif.postTime))
+                                runCatching { timeFormat.format(Date(notif.postTime)) }.getOrDefault("")
                             }
                             Column(
                                 modifier = Modifier
@@ -323,20 +418,25 @@ fun LockScreen(
                     }
                 }
             }
+        }
 
+        val unlockFooterBlock: @Composable () -> Unit = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!fingerprintHint.isNullOrBlank()) {
-                    Text(
-                        text = fingerprintHint,
-                        color = mutedColor,
-                        fontSize = 12.sp,
-                        fontFamily = fontFamily,
-                        textAlign = TextAlign.Center
-                    )
+                val hintText = when {
+                    !fingerprintHint.isNullOrBlank() -> fingerprintHint
+                    fingerprintEnabled -> "Toca el sensor lateral o pulsa Huella"
+                    else -> "Desliza hacia arriba o pulsa Desbloquear"
                 }
+                Text(
+                    text = hintText,
+                    color = mutedColor,
+                    fontSize = 12.sp,
+                    fontFamily = fontFamily,
+                    textAlign = TextAlign.Center
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -379,6 +479,39 @@ fun LockScreen(
                         modifier = Modifier.clickable(onClick = onQuickCamera).padding(12.dp)
                     )
                 }
+            }
+        }
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .padding(horizontal = 28.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                clockHeaderBlock(Modifier.weight(0.45f))
+                Column(
+                    modifier = Modifier.weight(0.55f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    notificationsBlock(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp))
+                    unlockFooterBlock()
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = if (isCompact) Alignment.Start else Alignment.CenterHorizontally
+            ) {
+                clockHeaderBlock(Modifier.fillMaxWidth().padding(top = 12.dp))
+                notificationsBlock(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp))
+                unlockFooterBlock()
             }
         }
 

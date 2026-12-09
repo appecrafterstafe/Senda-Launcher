@@ -4,7 +4,7 @@ import { AndroidCodeView } from './components/AndroidCodeView';
 import { CategoryManagerView } from './components/CategoryManagerView';
 import { PhoneSimulator } from './components/PhoneSimulator';
 import { StudioConfigPanel } from './components/StudioConfigPanel';
-import type { AppCategory, LauncherApp, LauncherConfig } from './types/launcher';
+import type { AppCategory, CustomAppCard, DrawerTab, LauncherApp, LauncherConfig } from './types/launcher';
 import { generateAndroidProjectFiles } from './utils/androidExport';
 import {
   ALL_CATEGORIES,
@@ -34,6 +34,8 @@ const DEFAULT_CONFIG: LauncherConfig = {
     'com.spotify.music',
     'com.android.camera2',
   ],
+  drawerMode: 'categories',
+  customCards: [],
   showRecents: true,
   showNotificationsPanel: true,
   showCategoryCounts: true,
@@ -43,6 +45,7 @@ const DEFAULT_CONFIG: LauncherConfig = {
   showGreeting: false,
   clock24h: true,
   showWeather: true,
+  weatherBesideClock: false,
   weatherCity: 'Buenos Aires',
   weatherUnit: 'C',
   weatherSource: 'auto',
@@ -50,11 +53,65 @@ const DEFAULT_CONFIG: LauncherConfig = {
   readingWarmth: 45,
   lockScreenEnabled: true,
   fingerprintUnlock: true,
-  lockClockStyle: 'minimal',
+  lockClockStyle: 'iphone',
   lockShowNotifications: true,
   lockShowQuickActions: true,
   lockMessage: 'Menos pantalla, más foco',
 };
+
+function sanitizeConfig(raw: unknown): LauncherConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return DEFAULT_CONFIG;
+  }
+  const c = raw as Partial<LauncherConfig>;
+  const validThemes = ['amoled', 'paper', 'slate', 'ereader'] as const;
+  const validDisplayModes = ['text-only', 'monochrome-icon', 'compact-grid'] as const;
+  const validFontScales = ['small', 'medium', 'large', 'xlarge'] as const;
+  const validClockScales = ['small', 'medium', 'large', 'xlarge'] as const;
+  const validIconStyles = ['adapted', 'text-only', 'original'] as const;
+  const validDockCounts = [0, 3, 4, 5] as const;
+  const validDrawerModes = ['categories', 'az', 'cards'] as const;
+  const validWeatherSources = ['auto', 'ecmwf', 'icon', 'gfs', 'metno'] as const;
+  const validLockStyles = ['iphone', 'minimal', 'editorial', 'compact'] as const;
+
+  const sanitizedCards: CustomAppCard[] = Array.isArray(c.customCards)
+    ? c.customCards
+        .filter(
+          (card): card is CustomAppCard =>
+            Boolean(card) &&
+            typeof card.id === 'string' &&
+            typeof card.title === 'string' &&
+            Array.isArray(card.packageNames)
+        )
+        .map((card) => ({
+          id: card.id,
+          title: card.title,
+          packageNames: card.packageNames.filter((p): p is string => typeof p === 'string'),
+        }))
+    : DEFAULT_CONFIG.customCards;
+
+  return {
+    ...DEFAULT_CONFIG,
+    ...c,
+    launcherName: typeof c.launcherName === 'string' ? c.launcherName : DEFAULT_CONFIG.launcherName,
+    theme: validThemes.includes(c.theme as LauncherConfig['theme']) ? (c.theme as LauncherConfig['theme']) : DEFAULT_CONFIG.theme,
+    displayMode: validDisplayModes.includes(c.displayMode as LauncherConfig['displayMode']) ? (c.displayMode as LauncherConfig['displayMode']) : DEFAULT_CONFIG.displayMode,
+    fontScale: validFontScales.includes(c.fontScale as LauncherConfig['fontScale']) ? (c.fontScale as LauncherConfig['fontScale']) : DEFAULT_CONFIG.fontScale,
+    clockScale: validClockScales.includes(c.clockScale as LauncherConfig['clockScale']) ? (c.clockScale as LauncherConfig['clockScale']) : DEFAULT_CONFIG.clockScale,
+    iconStyle: validIconStyles.includes(c.iconStyle as LauncherConfig['iconStyle']) ? (c.iconStyle as LauncherConfig['iconStyle']) : DEFAULT_CONFIG.iconStyle,
+    dockCount: validDockCounts.includes(c.dockCount as LauncherConfig['dockCount']) ? (c.dockCount as LauncherConfig['dockCount']) : DEFAULT_CONFIG.dockCount,
+    dockPackageNames: Array.isArray(c.dockPackageNames) ? c.dockPackageNames.filter((p): p is string => typeof p === 'string') : DEFAULT_CONFIG.dockPackageNames,
+    drawerMode: validDrawerModes.includes(c.drawerMode as DrawerTab) ? (c.drawerMode as DrawerTab) : DEFAULT_CONFIG.drawerMode,
+    customCards: sanitizedCards,
+    weatherCity: typeof c.weatherCity === 'string' ? c.weatherCity : DEFAULT_CONFIG.weatherCity,
+    weatherUnit: c.weatherUnit === 'F' ? 'F' : 'C',
+    weatherSource: validWeatherSources.includes(c.weatherSource as LauncherConfig['weatherSource']) ? (c.weatherSource as LauncherConfig['weatherSource']) : DEFAULT_CONFIG.weatherSource,
+    weatherAppPackage: typeof c.weatherAppPackage === 'string' ? c.weatherAppPackage : DEFAULT_CONFIG.weatherAppPackage,
+    readingWarmth: typeof c.readingWarmth === 'number' && Number.isFinite(c.readingWarmth) ? Math.min(100, Math.max(0, c.readingWarmth)) : DEFAULT_CONFIG.readingWarmth,
+    lockClockStyle: validLockStyles.includes(c.lockClockStyle as LauncherConfig['lockClockStyle']) ? (c.lockClockStyle as LauncherConfig['lockClockStyle']) : DEFAULT_CONFIG.lockClockStyle,
+    lockMessage: typeof c.lockMessage === 'string' ? c.lockMessage : DEFAULT_CONFIG.lockMessage,
+  };
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('simulator');
@@ -64,7 +121,17 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_APPS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter(
+            (a): a is LauncherApp =>
+              Boolean(a) &&
+              typeof a.id === 'string' &&
+              typeof a.name === 'string' &&
+              typeof a.packageName === 'string' &&
+              typeof a.category === 'string'
+          );
+          if (valid.length > 0) return valid;
+        }
       }
     } catch {
       // ignore storage errors
@@ -76,7 +143,7 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_CONFIG_KEY);
       if (saved) {
-        return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+        return sanitizeConfig(JSON.parse(saved));
       }
     } catch {
       // ignore storage errors
