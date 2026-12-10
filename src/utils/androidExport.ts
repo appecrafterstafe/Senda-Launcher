@@ -233,15 +233,34 @@ android {
 
     defaultConfig {
         val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        val monotonicCode = ((System.currentTimeMillis() - 1700000000000L) / 10000L)
+            .toInt()
+            .coerceAtLeast(100 + ciRun)
         applicationId = "${pkgId}"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10 + ciRun
+        versionCode = monotonicCode
         versionName = "1.0.\$ciRun"
+    }
+
+    signingConfigs {
+        val releaseStore = file("signing.jks")
+        if (releaseStore.exists()) {
+            create("release") {
+                storeFile = releaseStore
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "senda"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: storePassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -6192,6 +6211,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -6217,20 +6239,60 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Conservar firma debug entre compilaciones
+      - name: Restaurar firma debug en caché
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: ${pascalName.toLowerCase()}-debug-keystore-v1
 
-      - name: Compilar APK de prueba (Debug)
-        run: gradle assembleDebug --no-daemon
+      - name: Preparar firma fija del APK
+        env:
+          GH_TOKEN: \${{ github.token }}
+          SIGNING_KEYSTORE_BASE64: \${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: \${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: \${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: \${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "\${SIGNING_KEYSTORE_BASE64:-}" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > app/signing.jks
+            echo "USE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          else
+            if ! gh release download signing-keystore -p "debug.keystore" -O ~/.android/debug.keystore --clobber 2>/dev/null; then
+              if [ ! -f ~/.android/debug.keystore ]; then
+                keytool -genkeypair -v \\
+                  -keystore ~/.android/debug.keystore \\
+                  -storepass android \\
+                  -alias androiddebugkey \\
+                  -keypass android \\
+                  -keyalg RSA -keysize 2048 -validity 10000 \\
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
+              gh release create signing-keystore ~/.android/debug.keystore \\
+                --target "\${{ github.sha }}" \\
+                --prerelease \\
+                --title "Firma APK fija (no borrar)" \\
+                --notes "Certificado fijo para actualizar la app sin tener que desinstalar." 2>/dev/null || true
+            fi
+          fi
+
+      - name: Compilar APK instalable
+        env:
+          SIGNING_STORE_PASSWORD: \${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: \${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: \${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ "\${USE_RELEASE_SIGNING:-}" = "true" ]; then
+            gradle assembleRelease --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
       - name: Subir APK instalable
         uses: actions/upload-artifact@v4
         with:
-          name: ${pascalName}-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${pascalName}-APK
+          path: app/build/outputs/apk/*/*.apk
 `;
 
   const readmeMd = `# ${displayTitle} (Android)
@@ -6240,7 +6302,8 @@ Launcher minimalista y ligero para Android escrito en **Kotlin + Jetpack Compose
 ## Opción 1: Compilar el APK en GitHub (sin instalar Android Studio)
 1. Crea un repositorio nuevo en GitHub y sube el contenido de esta carpeta (incluyendo \`.github/workflows/build-apk.yml\`).
 2. Ve a la pestaña **Actions** de tu repositorio y espera ~2 minutos a que termine el flujo **Compilar ${displayTitle} APK**.
-3. Descarga el artefacto **${pascalName}-debug**, pasa el \`app-debug.apk\` a tu teléfono Android e instálalo.
+3. Descarga el artefacto **${pascalName}-APK**, pasa el APK a tu teléfono Android e instálalo.
+4. La firma queda guardada de forma fija en el release \`signing-keystore\` (o usando \`SIGNING_KEYSTORE_BASE64\` en Secrets) para que las futuras actualizaciones se instalen encima sin desinstalar.
 
 ## Opción 2: Compilar localmente en Android Studio
 1. Abre esta carpeta directamente en **Android Studio** (Koala o superior).
